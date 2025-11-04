@@ -20,7 +20,7 @@ void tonin_funktio();
 // 4. Muuta omaan nimimuuttujasi oma nimesi
 // esim: char *pekka = "Pekka";
 char *nobody = "Nobody";
-char *nimi_markku = "nobody1";
+char *nimi_markku = "Markku";
 char *nimi_tiina = "nobody2";
 char *nimi_toni = "nobody3";
 
@@ -32,7 +32,7 @@ bool bool_toni;
 // Setup-funktio Arduinon hengessä
 // 5. Muuta oma bool-muuttujasi -> true 
 void setup(){
-	bool_markku = false;
+	bool_markku = true;
 	bool_tiina = false;
 	bool_toni = false;
 }
@@ -60,7 +60,7 @@ int main(){
 
 void markun_funktio(){
 	
-	printf("Hello from %s\n", nobody);
+	printf("Hello from %s\n", nimi_markku);
 }
 
 void tiinan_funktio(){
@@ -88,3 +88,4 @@ void tonin_funktio(){
 // ---
 // tehty tämä kommenttimuutos -> markun_banchiin
 // tehty 2. kommenttimuutos -> markun_banchiin
+// tehty 3. kommenttimuutos -> markun_banchiin: merge-versio
