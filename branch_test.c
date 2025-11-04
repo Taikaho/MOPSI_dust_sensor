@@ -89,3 +89,4 @@ void tonin_funktio(){
 // tehty tämä kommenttimuutos -> markun_banchiin
 // tehty 2. kommenttimuutos -> markun_banchiin
 // tehty 3. kommenttimuutos -> markun_banchiin: merge-versio
+// tehty 4. kommenttimuutos -> markun_banchiin: merge-versio 2
