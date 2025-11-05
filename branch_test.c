@@ -22,7 +22,7 @@ void tonin_funktio();
 char *nobody = "Nobody";
 char *nimi_markku = "Markku";
 char *nimi_tiina = "Tiina";
-char *nimi_toni = "Toni";
+char *nimi_toni = "nobody3";
 
 // Älä muuta näitä
 bool bool_markku;
@@ -34,7 +34,7 @@ bool bool_toni;
 void setup(){
 	bool_markku = true;
 	bool_tiina = true;
-	bool_toni = true;
+	bool_toni = false;
 }
 
 // Vastaa Arduinon loop-funktiota
@@ -70,7 +70,7 @@ void tiinan_funktio(){
 
 void tonin_funktio(){
 	
-	printf("Hello from %s\n", nimi_toni);
+	printf("Hello from %s\n", nobody);
 }
 
 // Kun olet muuttanut omat tietosi, ohjelman pitäisi tulostaa
