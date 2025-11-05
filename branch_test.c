@@ -21,7 +21,7 @@ void tonin_funktio();
 // esim: char *pekka = "Pekka";
 char *nobody = "Nobody";
 char *nimi_markku = "Markku";
-char *nimi_tiina = "nobody2";
+char *nimi_tiina = "Tiina";
 char *nimi_toni = "nobody3";
 
 // Älä muuta näitä
@@ -33,7 +33,7 @@ bool bool_toni;
 // 5. Muuta oma bool-muuttujasi -> true 
 void setup(){
 	bool_markku = true;
-	bool_tiina = false;
+	bool_tiina = true;
 	bool_toni = false;
 }
 
@@ -65,7 +65,7 @@ void markun_funktio(){
 
 void tiinan_funktio(){
 	
-	printf("Hello from %s\n", nobody);
+	printf("Hello from %s\n", nimi_tiina);
 }
 
 void tonin_funktio(){
