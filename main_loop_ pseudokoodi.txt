@@ -1,0 +1,71 @@
+#include <Arduino.h>
+#include <I2C_kirjasto>  // Tekoälyn luoma
+#include <LoraKirjasto>
+#include <GPSkirjasto>
+
+#define uniaika = 60000UL
+#define lahetusaika = 3600000UL
+
+I2C_kirjasto sensori = I2C_kirjasto();
+LoraKirjasto lora = LoraKirjasto();
+GPSkirjasto gps = GPSkirjasto();
+
+unsigned long aikaleima = 0;
+
+
+void tallena(hiukkanen, gps) {
+	TÄÄLLÄ TALLENNETAAN
+}
+
+
+void loralähetys() {
+	TÄÄLLÄ LÄHETETÄÄN
+}
+
+
+long lue_hiukkanen() {
+	JOS KIRJASTO TARJOAA VALMIIN METODIN, NIIN TÄTÄ EI VÄLTTÄMÄTTÄ TARVITA
+	return hiukkasdata;
+}
+
+
+long lue_kosteus() {
+	JOS KIRJASTO TARJOAA VALMIIN METODIN, NIIN TÄTÄ EI VÄLTTÄMÄTTÄ TARVITA
+	return kosteusdata;
+}
+
+
+long lue_gps() {
+	JOS KIRJASTO TARJOAA VALMIIN METODIN, NIIN TÄTÄ EI VÄLTTÄMÄTTÄ TARVITA
+	return gps_data
+}
+
+
+void setup() {
+	sensori.begin()
+	lora.begin();
+	gps.begin();
+	
+	aikaleima = millis();
+}
+
+
+void loop() {
+   	unsigned long h = lue_hiukkanen();
+   	unsigned long k = lue_kosteus();
+    unsigned long g = lue_gps();
+    tallenna(h, k, g);
+
+    unsigned long nyt = millis();
+
+    if (nyt - aikaleima >= lahetusaika) {
+        loralähetys();       
+        aikaleima = nyt;
+    }
+
+    hiukkassensori_uneen();           
+    gps_uneen();              
+    lora_uneen();            
+
+    kontrolleri_uneen(uniaika); 
+}
