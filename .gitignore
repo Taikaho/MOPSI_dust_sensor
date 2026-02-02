@@ -68,3 +68,8 @@ libdeps/
 .vscode/ipch/
 
 .DS_Store
+
+local.settings.json
+node_modules/
+dist/
+*.log
