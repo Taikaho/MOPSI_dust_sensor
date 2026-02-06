@@ -21,7 +21,14 @@ const outQueue = output.storageQueue({
 // Funktio, joka ottaa vastaan pyynnön, käsittelee sen ja palauttaa oikean vastauksen
 async function getWeatherData(req: HttpRequest, context: InvocationContext) {
 
-  const body = (await req.json()) as RequestBody;
+  // Tässä on varmistus, jos body sattuu olemaan epäkelpo. Saadaan edes jokin vastaus, jos haetaan CURL:lla
+  let body: RequestBody = {};
+    try {
+  body = (await req.json()) as RequestBody;
+    } catch (e) {
+      context.log("invalid JSON body, using defaults");
+      body = {};
+  }   
 
   // Käytä Muhosta, jos pyyntö ei sisällä koordinaatteja
   const lat = typeof body.lat === "number" ? body.lat : DEFAULT_LAT;
@@ -50,9 +57,11 @@ async function getWeatherData(req: HttpRequest, context: InvocationContext) {
     humidity_2m: weather.current.relative_humidity_2m,
     wind_speed_10m: weather.current.wind_speed_10m,
 
-    // Aaika
+    // Aika
     ts: new Date().toISOString()
 };
+  // Tämä on diagnostiikkaa varten
+  context.log("Jonottava viesti:", JSON.stringify(enriched));
 
   // Työnnetään data Azuren queue härveliin
   context.extraOutputs.set(outQueue, [JSON.stringify(enriched)]);
