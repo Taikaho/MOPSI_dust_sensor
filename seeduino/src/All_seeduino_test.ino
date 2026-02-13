@@ -8,7 +8,10 @@ Kytkennässä pitää olla 3,3V/5V logiikkamuunin välissä.
 
 Huom! 
 Mittauksen noutokäskyt (rivi 39) on yhä erilainen kuin datasheetistä voisi päätellä. 
-En ymmärrä miksi.  
+En ymmärrä miksi. 
+
+- toimii kirjastolla "DHT sensor library" by Adafruit 
+- koodin lähde: https://arduinogetstarted.com/tutorials/arduino-dht22
 */
 
 #include <Wire.h>
