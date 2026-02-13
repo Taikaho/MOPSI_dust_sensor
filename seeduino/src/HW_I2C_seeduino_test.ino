@@ -33,7 +33,7 @@ void setup()
 
     // Käynnistää pölyanturin measurement moodiin
     Wire.beginTransmission(comm_addr);
-    Wire.write(0x10);Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); Wire.write(0x00); Wire.write(0xF6);
+    Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); Wire.write(0x00); Wire.write(0xF6);
     Wire.endTransmission();
     delay(1000);
 }
@@ -45,7 +45,7 @@ void loop()
     Wire.beginTransmission(comm_addr);
     Wire.write(0x03); Wire.write(0x00);
     Wire.endTransmission();
-    //delay(1000);
+    delay(1000);
     
     // Noutaa mittausarvot anturilta
     returned_bytes = Wire.requestFrom(comm_addr, 30);
