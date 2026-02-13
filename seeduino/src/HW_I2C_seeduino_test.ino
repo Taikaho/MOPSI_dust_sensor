@@ -13,16 +13,17 @@ En ymmärrä miksi.
 
 #include <Wire.h>
 
-uint8_t comm_addr = 8; //communication address 0x08
-uint8_t read_cmd = 17;  //reading command 0x11
+//Pölyanturin I2C-osoite: 0x08
+uint8_t comm_addr = 8; 
 int returned_bytes = 0;
-
+// taulukko anturin luenta-arvoille 
 uint8_t buffer[30];
+// laskuri mittauskierroksille
 int count = 1;
 
 // Laskee CRC-tarkistuskoodin data-alkioiden [0,1], [3,4]... perusteella
 // Pitää olla sama kuin luetut data-alkiot 2, 5, 8, 11
-// Koodi napattu datashheetistä
+// Koodi napattu datasheetistä
 unsigned char Calc_CRC8(unsigned char *data, unsigned char Num);
 
 void setup()
@@ -51,11 +52,12 @@ void loop()
     Serial.print(returned_bytes);
     Serial.println(" read.");
 
-    // Luetaan anturin tavut 0...11 bufferiin
+    // Luetaan anturin tavut 0...30 bufferiin
     for (int i=0;i<30;i++){
         buffer[i] = Wire.read();
     }
-    // tulosteet: ks. järjestys data-sheetistä
+    // Tulosteet: ks. järjestys data-sheetistä
+    // Mittausarvot ovat buffer[0...11], loppu ei käytössä, mutta luettavissa. 
     Serial.print("Mittaus nro: "); Serial.println(count++);
 
     Serial.println("Bytes 0...29: ");
