@@ -6,6 +6,10 @@
 		{
 			"name": "Mopsi",
 			"path": "../../../../../Mopsi"
+		},
+		{
+			"name": "Lorawan test",
+			"path": "../../../../seeduino/Lorawan test"
 		}
 	],
 	"settings": {
