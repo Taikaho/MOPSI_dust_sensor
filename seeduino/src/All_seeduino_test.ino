@@ -8,9 +8,12 @@ Testikoodi yhdistelmälle Seeduino Lorawan, Honeywell IH-PMC-002 ja DHT22
 - Koodi on testattu sekä Arduino IDE:llä että VSCodella.
 - Toimii kirjastolla "DHT sensor library" by Adafruit 
 
-Huom! 
-Mittauksen noutokäskyt (rivi 39) on yhä erilainen kuin datasheetistä voisi päätellä. 
-En ymmärrä miksi. 
+Koodi mittaa 10 kertaa, sitten menee standby-tilaan ja käynnistyy 6 sek kuluttua,
+jolloin mittaussykli alkaa alusta. Kannattaa havainnoida arvoja tämän sammutuksen
+ympärillä. Etenkin isot arvot tipahtavat taas normaaleiksi. 
+
+Mittauksen noutokäskyt (rivi 39) on yhä erilainen kuin datasheetistä (3.3.3)
+voisi päätellä (). En ymmärrä miksi. 
 */
 
 #include <Arduino.h>
@@ -70,13 +73,38 @@ void setup()
 
 void loop()
 {
-    // Mitataan pölyarvot
-    measure_dust();
+    // Pölyanturi sammutetaan joka 10. mittauskerta
+    if (count == 11){
+        // Sammutetaan pölyanturi stand by moodiin
+        Print("\nUUDELLEENKÄYNNISTYS ");
+        count = 1;
+        Wire.beginTransmission(comm_addr);
+        Wire.write(0x01); Wire.write(0x04);
+        Wire.endTransmission();
+        // Hieman visuaalisuutta. :) 
+        for (int i=0;i<20;i++){
+            Print(".");
+            delay(300);
+        }
+        Println();
+        // Käynnistetään pölyanturi measurement moodiin
+        Wire.beginTransmission(comm_addr);
+        Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); Wire.write(0x00); Wire.write(0xF6);
+        Wire.endTransmission();
+        delay(10);
+        // Mitataan pölyarvot
+        measure_dust();
+    }
+    else {
+        // Mitataan pölyarvot
+        measure_dust();
+    }
+    
     // Mitataan lämpötila ja kosteus
     measure_temp_rh();
     // Tulostetaan mittaukset
     serial_print();
-    delay (10000);
+    delay (5000);
 }
 
 
