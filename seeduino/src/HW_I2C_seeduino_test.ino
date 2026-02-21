@@ -2,16 +2,22 @@
 12.2.2026 MK
 
 Testikoodi yhdistelmälle Seeduino Lorawan ja Honeywell IH-PMC-002
-Tässä koodissa pölynmittaustieto on haettu digitaalisen I2C-liitynnän kautta. 
-Koodin laadinnassa on käytetty apuna AI:n luomaa IHPMC002-kirjastoa.  
-Kytkennässä pitää olla 3,3V/5V logiikkamuunin välissä. 
+- Pölynmittaustieto on haettu digitaalisen I2C-liitynnän kautta. 
+- Koodin laadinnassa on käytetty apuna AI:n luomaa IHPMC002-kirjastoa.  
+- Kytkennässä pitää olla 3,3V/5V logiikkamuunin välissä. 
+- Koodi on testattu sekä Arduino IDE:llä että VSCodella.
 
 Huom! 
 Mittauksen noutokäskyt (rivi 39) on yhä erilainen kuin datasheetistä voisi päätellä. 
 En ymmärrä miksi.  
 */
 
+#include <Arduino.h>
 #include <Wire.h>
+// Koodissa on käytetty omaa "funktiota" Print() selkeyden vuoksi.
+// Tässä siis korvataan SerialUSB.print() -komennot. 
+#define Print SerialUSB.print
+#define Println SerialUSB.println
 
 //Pölyanturin I2C-osoite: 0x08
 uint8_t comm_addr = 8; 
@@ -28,7 +34,7 @@ unsigned char Calc_CRC8(unsigned char *data, unsigned char Num);
 
 void setup()
 {
-    Serial.begin(9600);
+    SerialUSB.begin(9600);
     Wire.begin();
 
     // Käynnistää pölyanturin measurement moodiin
@@ -41,7 +47,7 @@ void setup()
 void loop()
 {
     // Mittauksen aloituskomento
-    Serial.print("\nI2C test: ");
+    Print("\nI2C test: ");
     Wire.beginTransmission(comm_addr);
     Wire.write(0x03); Wire.write(0x00);
     Wire.endTransmission();
@@ -49,8 +55,8 @@ void loop()
     
     // Noutaa mittausarvot anturilta
     returned_bytes = Wire.requestFrom(comm_addr, 30);
-    Serial.print(returned_bytes);
-    Serial.println(" read.");
+    Print(returned_bytes);
+    Print(" read.\n");
 
     // Luetaan anturin tavut 0...30 bufferiin
     for (int i=0;i<30;i++){
@@ -58,34 +64,30 @@ void loop()
     }
     // Tulosteet: ks. järjestys data-sheetistä
     // Mittausarvot ovat buffer[0...11], loppu ei käytössä, mutta luettavissa. 
-    Serial.print("Mittaus nro: "); Serial.println(count++);
+    Print("Mittaus nro: "); Println(count++);
 
-    Serial.println("Bytes 0...29: ");
+    Print("Bytes 0...29:\n");
     for (int i=0;i<30;i++){
-        Serial.print(buffer[i]);
-        Serial.print(", ");
+        Print(buffer[i]);
+        Print(", ");
     }
-    Serial.println();
+    Println();
+    Print("PM 1.0: ");Print("byte0 [");Print(buffer[0]);Print("] * 256 + byte1 [");
+    Print(buffer[1]);Print("]  = ");Print(buffer[0]*256+buffer[1]);
+    Print(", CRC: ");Println(Calc_CRC8(&buffer[0], 2));
 
-    Serial.print("PM 1.0: "); Serial.print("byte0 [");Serial.print(buffer[0]);    
-    Serial.print("] * 256 + byte1 ["); Serial.print(buffer[1]); Serial.print("]  = ");
-    Serial.print(buffer[0]*256+buffer[1]); 
-    Serial.print(", CRC: ");Serial.println(Calc_CRC8(&buffer[0], 2));
+    Print("PM 2.5: ");Print("byte3 [");Print(buffer[3]);Print("] * 256 + byte4 [");
+    Print(buffer[4]);Print("]  = ");Print(buffer[3]*256+buffer[4]); 
+    Print(", CRC: ");Println(Calc_CRC8(&buffer[3], 2));
 
-    Serial.print("PM 2.5: "); Serial.print("byte3 [");Serial.print(buffer[3]);    
-    Serial.print("] * 256 + byte4 ["); Serial.print(buffer[4]); Serial.print("]  = ");
-    Serial.print(buffer[3]*256+buffer[4]); 
-    Serial.print(", CRC: ");Serial.println(Calc_CRC8(&buffer[3], 2));
+    Print("PM 4.0: ");Print("byte6 [");Print(buffer[6]);Print("] * 256 + byte7 [");
+    Print(buffer[7]);Print("]  = ");Print(buffer[6]*256+buffer[7]); 
+    Print(", CRC: ");Println(Calc_CRC8(&buffer[6], 2));
 
-    Serial.print("PM 4.0: "); Serial.print("byte6 [");Serial.print(buffer[6]);    
-    Serial.print("] * 256 + byte7 ["); Serial.print(buffer[7]); Serial.print("]  = ");
-    Serial.print(buffer[6]*256+buffer[7]); 
-    Serial.print(", CRC: ");Serial.println(Calc_CRC8(&buffer[6], 2));
+    Print("PM  10: ");Print("byte9 [");Print(buffer[9]);Print("] * 256 + byte10 [");
+    Print(buffer[10]);Print("] = ");Print(buffer[9]*256+buffer[10]);
+    Print(", CRC: ");Println(Calc_CRC8(&buffer[9], 2));
 
-    Serial.print("PM  10: "); Serial.print("byte9 [");Serial.print(buffer[9]);    
-    Serial.print("] * 256 + byte10 ["); Serial.print(buffer[10]); Serial.print("] = ");
-    Serial.print(buffer[9]*256+buffer[10]); 
-    Serial.print(", CRC: ");Serial.println(Calc_CRC8(&buffer[9], 2));
     delay (10000);
 }
 
