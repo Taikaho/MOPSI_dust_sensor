@@ -38,8 +38,6 @@ int count = 1;
 DHT dht22(DHT22_PIN, DHT22);
 float humidity = 0;
 float temperature = 0;
-// apumuuttuja tulotukseen
-char str[10];
 
 //FUNKTIOIDEN ESITTELYT
 // Serial monitorin tulostus
@@ -122,8 +120,8 @@ void serial_print()
 
     // lämpötila ja kosteus
     Println("DHT22: "); 
-    Print("kosteus: ");Print(humidity, 1); Println(" %");
-    Print("lämpötila: ");Print(temperature, 1); Println(" °C");
+    Print("kosteus: ");Print(humidity, 1);Println(" %");
+    Print("lämpötila: ");Print(temperature, 1);Println(" °C");
 }
 
 
