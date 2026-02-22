@@ -7,15 +7,11 @@ Testikoodi yhdistelmälle Seeduino Lorawan, Honeywell IH-PMC-002, DHT22 ja GPS
 - Kytkennässä pitää olla 3,3V/5V logiikkamuunin välissä. 
 - tarvitsee kirjastot "DHT sensor library" by Adafruit ja TinyGPSplus
 
-- Koodi on testattu sekä Arduino IDE:llä että VSCodella.
-
-
 Koodi mittaa 10 kertaa, sitten menee standby-tilaan ja käynnistyy 6 sek kuluttua,
 jolloin mittaussykli alkaa alusta. Kannattaa havainnoida arvoja tämän sammutuksen
 ympärillä. Etenkin isot arvot tipahtavat taas normaaleiksi. Mittausväli riippuu 
 GPS:n toiminnasta, eli mitataan aina kun uusi paikka on anturilta saatavissa. 
 (Vaikka laite on paikoillaan, gps:n signaali vaihtelee koko ajan hieman)
- 
 */
 
 #include <Arduino.h>
@@ -95,9 +91,9 @@ void loop()
     // Pölyarvojen mittaus
     // anturi sammutetaan joka 10. mittauskerta
     if (count == 11){
-        // Sammutetaan pölyanturi stand by moodiin
-        Print("\nUUDELLEENKÄYNNISTYS ");
+        Print("UUDELLEENKÄYNNISTYS ");
         count = 1;
+        // Sammutetaan pölyanturi stand by moodiin
         Wire.beginTransmission(comm_addr);
         Wire.write(0x01); Wire.write(0x04);
         Wire.endTransmission();
