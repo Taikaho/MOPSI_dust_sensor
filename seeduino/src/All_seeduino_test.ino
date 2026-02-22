@@ -1,24 +1,28 @@
 /*
-13.2.2026 MK - pävitetty 21.2.
+13.2.2026 MK - pävitetty 22.2.
 
-Testikoodi yhdistelmälle Seeduino Lorawan, Honeywell IH-PMC-002 ja DHT22
+Testikoodi yhdistelmälle Seeduino Lorawan, Honeywell IH-PMC-002, DHT22 ja GPS
 - Pölynmittaustieto on haettu digitaalisen I2C-liitynnän kautta. 
 - Koodin laadinnassa on käytetty apuna AI:n luomaa IHPMC002-kirjastoa.  
 - Kytkennässä pitää olla 3,3V/5V logiikkamuunin välissä. 
+- tarvitsee kirjastot "DHT sensor library" by Adafruit ja TinyGPSplus
+
 - Koodi on testattu sekä Arduino IDE:llä että VSCodella.
-- Toimii kirjastolla "DHT sensor library" by Adafruit 
+
 
 Koodi mittaa 10 kertaa, sitten menee standby-tilaan ja käynnistyy 6 sek kuluttua,
 jolloin mittaussykli alkaa alusta. Kannattaa havainnoida arvoja tämän sammutuksen
-ympärillä. Etenkin isot arvot tipahtavat taas normaaleiksi. 
-
-Mittauksen noutokäskyt (rivi 39) on yhä erilainen kuin datasheetistä (3.3.3)
-voisi päätellä (). En ymmärrä miksi. 
+ympärillä. Etenkin isot arvot tipahtavat taas normaaleiksi. Mittausväli riippuu 
+GPS:n toiminnasta, eli mitataan aina kun uusi paikka on anturilta saatavissa. 
+(Vaikka laite on paikoillaan, gps:n signaali vaihtelee koko ajan hieman)
+ 
 */
 
 #include <Arduino.h>
 #include <Wire.h>
 #include "DHT.h"
+#include <LoRaWan.h>
+#include <TinyGPS++.h>
 
 // Koodissa on käytetty omaa "funktiota" Print() selkeyden vuoksi.
 // Tällä siis korvataan SerialUSB.print() -komennot. 
@@ -29,36 +33,51 @@ voisi päätellä (). En ymmärrä miksi.
 #define DHT22_PIN 5
 
 //GLOBAALIT MUUTTUJAT
+// laskuri mittauskierroksille
+int count = 1;
 //Pölyanturin I2C-osoite: 0x08
 uint8_t comm_addr = 8; 
 // pölyanturilta luettujen tavujen lkm
 int returned_bytes = 0;
-// taulukko pölyanturin luenta-arvoille 
+// Pölyanturin luenta-arvojen taulukko 
 uint8_t dustbuf[30];
-// laskuri mittauskierroksille
-int count = 1;
-// Määritellään lämpö/kosteusanturin olio ja muuttujat
+// DHT22-lämpö/kosteusanturin olio ja muuttujat
 DHT dht22(DHT22_PIN, DHT22);
 float humidity = 0;
 float temperature = 0;
+// GPS-olio
+TinyGPSPlus gps; 
+// Suomen aika
+int timezone = 2;
+// GPS-datan tallennusmuuttujat:
+float lat_old = 0;
+float lon_old = 0;
+float lat_new = 0;
+float lon_new = 0;
+int hours = 0;
+int minutes = 0;
+int seconds = 0;
 
 //FUNKTIOIDEN ESITTELYT
 // Serial monitorin tulostus
 void serial_print();
-// Mittaa lämpötilan ja kosteuden 
-void measure_temp_rh();
-// Mittaa pölyarvot ja tallentaa ne dustbufiin
+// Pölyarvojen mittaus ja tallennus
 void measure_dust();
 // Laskee CRC-tarkistuskoodin data-alkioiden [0,1], [3,4]... perusteella
 // Pitää olla sama kuin luetut data-alkiot 2, 5, 8, 11
 // Koodi napattu datasheetistä
 unsigned char Calc_CRC8(unsigned char *data, unsigned char Num);
+// DHT22 - Mittaa lämpötilan ja kosteuden 
+void measure_temp_rh();
+// GPS-datan mittausfunktio
+void measure_gps();
 
 
 void setup()
 {
     // Alustetaan dataväylät
     SerialUSB.begin(9600);
+    Serial2.begin(9600);  
     dht22.begin();
     Wire.begin();
 
@@ -73,7 +92,8 @@ void setup()
 
 void loop()
 {
-    // Pölyanturi sammutetaan joka 10. mittauskerta
+    // Pölyarvojen mittaus
+    // anturi sammutetaan joka 10. mittauskerta
     if (count == 11){
         // Sammutetaan pölyanturi stand by moodiin
         Print("\nUUDELLEENKÄYNNISTYS ");
@@ -100,13 +120,41 @@ void loop()
         measure_dust();
     }
     
-    // Mitataan lämpötila ja kosteus
+    // DHT22 - lämpötilan ja kosteuden mittaus
     measure_temp_rh();
-    // Tulostetaan mittaukset
-    serial_print();
+
+    // GPS - paikan ja ajan mittaus
+    measure_gps();
+
+    // Tulostetaan mittaukset vasta kun on uusi paikka saatu
+    if (lat_old != lat_new || lon_old !=lon_new){
+        lat_old = lat_new;
+        lon_old = lon_new;
+        serial_print();
+    }
+
     delay (5000);
 }
 
+void measure_gps()
+{
+    // Tutkitaan, onko GPS:n sarjaportissa dataa
+    while (Serial2.available() > 0) {
+        // Luetaan dataa sarjaportista
+        if (gps.encode(Serial2.read())) {
+            // Kun paikkatieto on saatu luettua
+            if (gps.location.isValid()) {
+                lat_new = gps.location.lat();
+                lon_new = gps.location.lng();
+            } 
+            if (gps.time.isValid()) {
+                hours = gps.time.hour();
+                minutes= gps.time.minute();
+                seconds = gps.time.second();
+            } 
+        }
+    }
+}
 
 void serial_print()
 {
@@ -150,8 +198,16 @@ void serial_print()
     Println("DHT22: "); 
     Print("kosteus: ");Print(humidity, 1);Println(" %");
     Print("lämpötila: ");Print(temperature, 1);Println(" °C");
+    
+    // GPS
+    Println("GPS:");
+    Print("Lat.: ");Println(lat_new, 6);
+    Print("Lon.: ");Println(lon_new, 6);
+    Print("Mittausaika: ");
+    if (hours<10) Print("0");Print(hours+timezone);Print(":");
+    if (minutes<10) Print("0");Print(minutes);Print(":");
+    if (seconds<10) Print("0");Println(seconds);Println();  
 }
-
 
 void measure_dust()
 {
