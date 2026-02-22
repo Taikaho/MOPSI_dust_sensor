@@ -17,7 +17,10 @@ mikä johtunee Serial2-portin epäsäännöllisestä päivittymisestä
 tai jostain ohjelmakirjaston puskuroinnista, joka ei tyhjene 
 lukematta. Tätä ongelmaa pitää vielä tutkia (22.2. MK)
 
-Ohjelma toimii sekä Arduino IDE:llä että VSCodella
+Ohjelma toimii Arduino IDE:llä, mutta en saanut käntymään
+VSCodella. Ei tunnista LoRaWan.h -kirjastoa, vaikka tunnistaa
+sen toisissa koodeissa. 
+
 Ohjelma tarvitsee kirjaston TinyGPSplus. 
 Ohjelmakoodi, josta tämä on muokattu:
 https://arduinogetstarted.com/tutorials/arduino-gps
