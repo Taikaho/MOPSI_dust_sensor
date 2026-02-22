@@ -8,9 +8,9 @@ ja tällä voi tutkia, toimiiko gps-laite ylipäätään.
 NMEA-tuloste on hieman hankalaa tulkittavaa, mutta esim. 
 - $GPGSV:n 3. arvo (00...12) kertoo havaittujen satelliien määrän. 
 Sen pitää olla vähintää 1, jotta laite saa aikatiedon ja vähintään
-4, jotta paikaktiedon. 
+4, jotta paikkatiedon. 
 - $GPGGA taas kertoo ajan, latitudin, longitudin. Muoto on 
-Aika: hhmmss (GMT), Paikka asteina *100. 
+Aika: hhmmss (GMT), Paikka ddmm.mmmm (d=aste, m=kulmaminuutti)
 
 $GPxxx -koodien tulkintaohje
 https://aprs.gids.nl/nmea/
