@@ -16,7 +16,7 @@ GPS:n toiminnasta, eli mitataan aina kun uusi paikka on anturilta saatavissa.
 
 #include <Arduino.h>
 #include <Wire.h>
-#include "DHT.h"
+#include <DHT.h>
 #include <LoRaWan.h>
 #include <TinyGPS++.h>
 
@@ -30,11 +30,13 @@ GPS:n toiminnasta, eli mitataan aina kun uusi paikka on anturilta saatavissa.
 
 //GLOBAALIT MUUTTUJAT
 // laskuri mittauskierroksille
-int count = 1;
+uint8_t count = 1;
+// Loralla lähetettävä datapaketti
+String loradata;
 //Pölyanturin I2C-osoite: 0x08
 uint8_t comm_addr = 8; 
 // pölyanturilta luettujen tavujen lkm
-int returned_bytes = 0;
+uint8_t returned_bytes = 0;
 // Pölyanturin luenta-arvojen taulukko 
 uint8_t dustbuf[30];
 // DHT22-lämpö/kosteusanturin olio ja muuttujat
@@ -43,16 +45,14 @@ float humidity = 0;
 float temperature = 0;
 // GPS-olio
 TinyGPSPlus gps; 
-// Suomen aika
-int timezone = 2;
 // GPS-datan tallennusmuuttujat:
 float lat_old = 0;
 float lon_old = 0;
 float lat_new = 0;
 float lon_new = 0;
-int hours = 0;
-int minutes = 0;
-int seconds = 0;
+uint8_t hours = 0;
+uint8_t minutes = 0;
+uint8_t seconds = 0;
 
 //FUNKTIOIDEN ESITTELYT
 // Serial monitorin tulostus
@@ -67,7 +67,9 @@ unsigned char Calc_CRC8(unsigned char *data, unsigned char Num);
 void measure_temp_rh();
 // GPS-datan mittausfunktio
 void measure_gps();
-
+// Datapaketin muodostaminen
+// type A - init viesti, type B - mittausviesti, type C -lopetusviesti
+String create_data(char type);
 
 void setup()
 {
@@ -85,7 +87,6 @@ void setup()
     delay(1000);
 }
  
-
 void loop()
 {
     // Pölyarvojen mittaus
@@ -98,7 +99,7 @@ void loop()
         Wire.write(0x01); Wire.write(0x04);
         Wire.endTransmission();
         // Hieman visuaalisuutta. :) 
-        for (int i=0;i<20;i++){
+        for (uint8_t i=0;i<20;i++){
             Print(".");
             delay(300);
         }
@@ -122,6 +123,9 @@ void loop()
     // GPS - paikan ja ajan mittaus
     measure_gps();
 
+    // Luodaan lähetettävä merkkijono
+    loradata = create_data('A');
+    
     // Tulostetaan mittaukset vasta kun on uusi paikka saatu
     if (lat_old != lat_new || lon_old !=lon_new){
         lat_old = lat_new;
@@ -129,7 +133,27 @@ void loop()
         serial_print();
     }
 
-    delay (5000);
+    delay (7000);
+}
+
+String create_data(char type)
+{
+    // Lukumuunnokset
+    // Muunnetaan lat kokonaisluvuksi
+    uint32_t lat_i = round(lat_new*100000); // viisi desimaalia
+    // Muunnetaan lon kokonaisluvuksi
+    uint32_t lon_i = round(lon_new*100000); // viisi desimaalia
+    // Lasketaan aika sekunteina
+    uint32_t time = hours*3600 + minutes*60 + seconds;
+    // Haetaan PM10 mittausarvo
+    uint8_t dust = dustbuf[9]*256+dustbuf[10]; 
+    // Muunnetaan kosteus kokonaisluvuksi
+    uint8_t moisture = round(humidity);
+
+    // Luodaan merkkijono, johon lähetettävät arvot tallennetaan
+    char data[50];
+    sprintf(data, "%07d;%07d;%05d;%02d;%02d", lat_i, lon_i, time, dust, moisture);
+    return data;
 }
 
 void measure_gps()
@@ -164,45 +188,50 @@ void serial_print()
         Print(dustbuf[i]);Print(", ");
     } 
     Println();Print("Tavut 12...29: ");
-    for (int i=12;i<30;i++){
+    for (uint8_t i=12;i<30;i++){
         Print(dustbuf[i]);Print(", ");
     } 
     Println();
     
     // pölynmittausarvot
-    Print("PM 1.0: ");Print(dustbuf[0]*256+dustbuf[1]);
+    Print("- PM 1.0: ");Print(dustbuf[0]*256+dustbuf[1]);
     Print("\t(byte0 [");Print(dustbuf[0]);Print("] * 256 + byte1 [");
     Print(dustbuf[1]);Print("])");
     Print("\t\tCRC: ");Println(Calc_CRC8(&dustbuf[0], 2));
 
-    Print("PM 2.5: ");Print(dustbuf[3]*256+dustbuf[4]); 
+    Print("- PM 2.5: ");Print(dustbuf[3]*256+dustbuf[4]); 
     Print("\t(byte3 [");Print(dustbuf[3]);Print("] * 256 + byte4 [");
     Print(dustbuf[4]);Print("])");
     Print("\t\tCRC: ");Println(Calc_CRC8(&dustbuf[3], 2));
 
-    Print("PM 4.0: ");Print(dustbuf[6]*256+dustbuf[7]); 
+    Print("- PM 4.0: ");Print(dustbuf[6]*256+dustbuf[7]); 
     Print("\t(byte6 [");Print(dustbuf[6]);Print("] * 256 + byte7 [");
     Print(dustbuf[7]);Print("])");
     Print("\t\tCRC: ");Println(Calc_CRC8(&dustbuf[6], 2));
 
-    Print("PM  10: ");Print(dustbuf[9]*256+dustbuf[10]);
+    Print("- PM  10: ");Print(dustbuf[9]*256+dustbuf[10]);
     Print("\t(byte9 [");Print(dustbuf[9]);Print("] * 256 + byte10 [");
     Print(dustbuf[10]);Print("])");
     Print("\t\tCRC: ");Println(Calc_CRC8(&dustbuf[9], 2));
 
     // lämpötila ja kosteus
     Println("DHT22: "); 
-    Print("kosteus: ");Print(humidity, 1);Println(" %");
-    Print("lämpötila: ");Print(temperature, 1);Println(" °C");
+    Print("- kosteus: ");Print(humidity, 1);Println(" %");
+    Print("- lämpötila: ");Print(temperature, 1);Println(" °C");
     
     // GPS
     Println("GPS:");
-    Print("Lat.: ");Println(lat_new, 6);
-    Print("Lon.: ");Println(lon_new, 6);
-    Print("Mittausaika: ");
-    if (hours<10) Print("0");Print(hours+timezone);Print(":");
+    Print("- Lat.: ");Println(lat_new, 6);
+    Print("- Lon.: ");Println(lon_new, 6);
+    Print("- Mittausaika (GMT): ");
+    if (hours<10) Print("0");Print(hours);Print(":");
     if (minutes<10) Print("0");Print(minutes);Print(":");
-    if (seconds<10) Print("0");Println(seconds);Println();  
+    if (seconds<10) Print("0");Println(seconds);
+
+    // Lähetettävä datajono
+    Println("LoRaWanin datajono: (27 tavua)");
+    Println("- lat    ;lon    ;time ;PM;RH");
+    Print("- ");Println(loradata);Println();  
 }
 
 void measure_dust()
@@ -214,7 +243,7 @@ void measure_dust()
     // Noudetaan mittausarvot anturilta
     returned_bytes = Wire.requestFrom(comm_addr, 30);
     // Luetaan anturin tavut 0...29 dustbufiin
-    for (int i=0;i<30;i++){
+    for (uint8_t i=0;i<30;i++){
         dustbuf[i] = Wire.read();
     }
 }
