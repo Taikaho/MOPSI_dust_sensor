@@ -69,16 +69,10 @@ float lon_new = 0;
 uint8_t hours = 0;
 uint8_t minutes = 0;
 uint8_t seconds = 0;
-// Loran lähetyspuskuri
+// Loran lähetyspuskuri 15 tavua
 unsigned char payload[15] = {0};
-// Union-tietue, jolla kokonaislukujen yksittäiset tavut
-// saadaan siirrettylä payloadiin. (create_data-funktio)
-union Data {
-    uint32_t i;
-    unsigned char c[4];
-};
 // Lora-lähtysten ajastin
-unsigned long time_counter = millis();
+unsigned long send_time = millis();
 
 //FUNKTIOIDEN ESITTELYT
 // Serial monitorin tulostus
@@ -117,7 +111,8 @@ void setup()
 
     // Käynnistetään pölyanturi measurement moodiin
     Wire.beginTransmission(comm_addr);
-    Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); Wire.write(0x00); Wire.write(0xF6);
+    Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); 
+        Wire.write(0x00); Wire.write(0xF6);
     Wire.endTransmission();
 
     delay(3000);
@@ -156,62 +151,50 @@ void loop()
     }
 
     /* KYTKE LORA-LÄHETYS PÄÄLLE POISTAMALLA TÄSTÄ KOMMENTOINTI
-    // Lähettää loraviestin 10 min välein. 
-    if (millis() - time_counter > 600000){
+    // Lähettää loraviestin 2 min välein. 
+    if (millis() - send_time > 120000){
         send_lora();
-        time_counter = millis();
+        send_time = millis();
     } 
-    */ 
+    */
 
     delay (7000);
 }
 
 void create_data()
 {
-    // Lukumuunnokset
-    // Muunnetaan lat kokonaisluvuksi
-    uint32_t lat_i = round(lat_new*100000); // viisi desimaalia
-    // Muunnetaan lon kokonaisluvuksi
-    uint32_t lon_i = round(lon_new*100000); // viisi desimaalia
+    // Muunnetaan latitude kokonaisluvuksi
+    uint32_t lat = round(lat_new*100000); // viisi desimaalia
+    // Muunnetaan longitude kokonaisluvuksi
+    uint32_t lon = round(lon_new*100000); // viisi desimaalia
     // Lasketaan aika sekunteina
     uint32_t time = hours*3600 + minutes*60 + seconds;
     // Haetaan PM10 mittausarvo
     uint32_t dust = dustbuf[9]*256+dustbuf[10]; 
     // Muunnetaan kosteus kokonaisluvuksi
-    uint32_t moisture = round(humidity);
- 
-    // Sijoitetaan ed. luvut "payload"-taulukkooon
+    uint32_t moist = round(humidity);
+    // Sijoitetaan ed. kokonaisluvut "payload"-taulukkooon
     // LoraWan-siirto hyväksyy vain unsigned char -tyypin. 
-    Data uni;
-    // Sijoitetaan latitudi-arvo unionin kokonaislukuun
-    // luetaan tämä kokonaisluku char[]:lla payloadiin tavuiksi 0...3
-    uni.i = lat_i;
-    for (int i=3;i>=0;i--){
-        payload[i] = uni.c[3-i];
-    }
-    // luetaan longitudi-arvo -> payloadiin tavuiksi 4...7
-    uni.i = lon_i;
-    for (int i=3;i>=0;i--){
-        payload[i+4] = uni.c[3-i];
-    }
-    // luetaan aika -> payloadiin tavuiksi 8...11
-    uni.i = time;
-    for (int i=3;i>=0;i--){
-        payload[i+8] = uni.c[3-i];
-    }
-    // luetaan pölyarvo -> payloadiin tavuiksi 12...13
-    uni.i = dust;
-    for (int i=1;i>=0;i--){
-        payload[i+12] = uni.c[1-i];
-    }
-    // luetaan kosteusarvo -> payloadiin tavuksi 14
-    uni.i = moisture;
-    payload[14] = uni.c[0]; 
+    payload[0] = (lat >> 24);   
+    payload[1] = (lat >> 16); 
+	payload[2] = (lat >> 8);
+	payload[3] = (lat >> 0);
+	payload[4] = (lon >> 24);   	
+	payload[5] = (lon >> 16); 
+	payload[6] = (lon >> 8);
+	payload[7] = (lon >> 0);
+	payload[8] = (time >> 24);	
+	payload[9] = (time >> 16); 
+	payload[10] = (time >> 8);
+	payload[11] = (time >> 0);
+	payload[12] = (dust >> 8);		
+	payload[13] = (dust >> 0); 
+	payload[14] = (moist >> 0);	
 }
 
 void serial_print()
 {
-    Print("\nMittaus nro: "); Println(count++);
+    Print("\nMittaus nro: "); Print(count++);
     Print("I2C: ");Print(returned_bytes);Println(" tavua luettu.");
 
     // Tulosteet: ks. järjestys data-sheetistä
@@ -344,6 +327,7 @@ void dust_boot()
     delay(10);
 }
 
+// Kopioitu Honeywell-pölyanturin datasheetistä
 unsigned char Calc_CRC8(unsigned char *data, unsigned char Num) 
 {
     unsigned char bit,byte,crc=0xFF;
