@@ -1,15 +1,15 @@
 import { app, HttpRequest, output, InvocationContext } from "@azure/functions";
 
 type RequestBody = {
-  devEui?: string;
-  payload?: string;
+  devEui: string;
+  payload: string;
 };
 
 // Kovakoodatut muuttujat testausta varten
-const DEFAULT_ID = 'DevEui_ei_ole_tiedossa';
 // Muhoksen testikoordinaatit
-const DEFAULT_LAT = 64.8087;
-const DEFAULT_LON = 25.9967;
+const PROJECT_ID = 1
+//const DEFAULT_LAT = 64.8087;
+//const DEFAULT_LON = 25.9967;
 
 // Queue-output binding
 const outQueue = output.storageQueue({
@@ -20,7 +20,7 @@ const outQueue = output.storageQueue({
 // Funktio, joka ottaa vastaan pyynnön, käsittelee sen ja palauttaa oikean vastauksen
 async function getWeatherData(req: HttpRequest, context: InvocationContext) {
 
-  // Huom: req.text() lukee bodyn kerran -> ÄLÄ käytä req.json() tämän jälkeen.
+  // Luetaan HTTP pyyntö ja tallennetaan "raakatekstiksi".
   const rawBody = await req.text();
 
   let parsed: any;
@@ -32,19 +32,19 @@ async function getWeatherData(req: HttpRequest, context: InvocationContext) {
     return { status: 400, body: "Invalid JSON" };
   }
 
-  // Netmore lähettää kai arrayn, jossa on 1 objekti
+  // Netmore lähettää kai arrayn, jossa on 1 objekti. Tarkistetaan, onko array ja otetaan ensimmäinen objekti, muuten käytetään suoraan parsed-objektia.
   const msg = Array.isArray(parsed) ? parsed[0] : parsed;
 
   const uplink = msg.DevEUI_uplink  //Puretaan DevEUI_uplink kerros pois
 
-  const devEui = uplink?.DevEUI ?? DEFAULT_ID;
+  const devEui = uplink?.DevEUI ?? "DevEui_ei_ole_tiedossa";
   const payload = uplink?.payload_hex;
 
   context.log("Testi devEui:", devEui);
   context.log("Testi payload:", payload);
 
 
-  // HUOM: Tämä oli aiemmin req.json() -pohjainen, mutta koska yllä käytetään req.text(), body on jo luettu.
+  // yllä käytetään req.text() ja body on jo luettu.
   const body: RequestBody = { devEui, payload };
 
   /*
@@ -56,14 +56,28 @@ async function getWeatherData(req: HttpRequest, context: InvocationContext) {
   let lat: number;
   let lon: number;
 
+  // Tarkistetaan, että payload on olemassa ja on merkkijono
   if (!body.payload || typeof body.payload !== "string") {
     context.log("Ei payloadia tai payload ei ole merkkijono");
     return { status: 400, body: "Payload puuttuu" };
   }
 
+  // Tarkistetaan payload:in pituus (vähintään 29 heksella = 29*4 bittiä)
+  //if (body.payload.length < 29) {
+  //  context.log("Payload liian lyhyt", body.payload.length);
+  //  return { status: 400, body: "Payload liian lyhyt" };
+ // }
+
   ({ lat, lon } = getLocationFromHex(body.payload));
+  if (isNaN(lat) || isNaN(lon)) {
+    context.log("Virheelliset koordinaatit payload:ista");
+    return { status: 400, body: "Virheelliset koordinaatit" };
+  }
 
   // Tässä kootaan URL-pyyntö
+  const now = new Date();
+  const isoDate = now.toISOString().split('T')[0]; // YYYY-MM-DD muoto
+  
   const url =
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${lat}` +
@@ -71,27 +85,63 @@ async function getWeatherData(req: HttpRequest, context: InvocationContext) {
     `&current=temperature_2m,wind_speed_10m` +
     `&hourly=precipitation` +
     `&timezone=UTC` +
-    `&start_hour=2026-02-16T12:00` +
-    `&end_hour=2026-02-16T12:00`;
+    `&start_hour=${isoDate}T00:00` +
+    `&end_hour=${isoDate}T23:59`;
 
   // Tässä lähetetään URL-pyyntö sääpalveluun
-  const weather = await fetch(url).then(r => r.json());
+  let weather: any;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      context.log(`Weather API virhe: ${response.status} ${response.statusText}`);
+      return { status: 502, body: `Sää-API virhe: ${response.status}` };
+    }
+    weather = await response.json();
+    
+    // Validoidaan weather-objekti
+    if (!weather.current || typeof weather.current !== 'object') {
+      context.log("Virheellinen weather-vastaus");
+      return { status: 502, body: "Virheellinen sää-vastaus" };
+    }
+  } catch (error) {
+    context.log("Weather API kutsu epäonnistui", error);
+    return { status: 502, body: "Sää-palvelun yhteys epäonnistui" };
+  }
 
-  // Rakennetaan "enriched" payload. 
+  // Rakennetaan "enriched" payload
+  const time = getTimeFromHex(body.payload);
+  const dust = getDustFromHex(body.payload);
+  const humidity = getHumidityFromHex(body.payload);
+  
+  if (time === null || dust === null || humidity === null) {
+    context.log("Virhe heksa-datan purkamisessa");
+    return { status: 400, body: "Virheellinen payload-data" };
+  }
+  
+  // Haetaan sade mittaushetkellä (tunti payload:n ajasta)
+  const hour = parseInt(time.split(':')[0], 10);
+  const rainfall = weather.hourly.precipitation[hour] ?? null;
+  
   const enriched = {
-    device: body.devEui ?? "unknown",
-    ts: getTimeFromHex(body.payload),
-    lat: Number(lat.toFixed(4)), // Muutetaan merkkijonoksi neljän desimaalin tarkkuudella
+    mopsi: PROJECT_ID,
+    device: body.devEui,
+    ts: time,
+    lat: Number(lat.toFixed(4)),
     lon: Number(lon.toFixed(4)),
-    dust: getDustFromHex(body.payload),
-    humidity: getHumidityFromHex(body.payload),
+    dust,
+    humidity,
     temperature: weather.current.temperature_2m,
     wind_speed: weather.current.wind_speed_10m,
-    rain: weather.hourly.precipitation
+    rain: rainfall
   };
 
   // Työnnetään data Azuren queue härveliin
-  context.extraOutputs.set(outQueue, [JSON.stringify(enriched)]);
+  try {
+    context.extraOutputs.set(outQueue, [JSON.stringify(enriched)]);
+  } catch (error) {
+    context.log("Queue-toiminto epäonnistui", error);
+    return { status: 500, body: "Datan tallentaminen epäonnistui" };
+  }
 
   return {
     status: 200,
@@ -110,28 +160,54 @@ app.http('getWeatherData', {
 
 // Puretaan sijainti hexajonosta
 function getLocationFromHex(payload: string): { lat: number, lon: number } {
-  const lat = parseInt(payload.slice(0, 8), 16) / 100000;
-  const lon = parseInt(payload.slice(8, 16), 16) / 100000;
-  return { lat, lon };
+  try {
+    const lat = parseInt(payload.slice(0, 8), 16) / 100000;
+    const lon = parseInt(payload.slice(8, 16), 16) / 100000;
+    
+    if (isNaN(lat) || isNaN(lon)) {
+      throw new Error("Virheelliset koordinaatit");
+    }
+    
+    return { lat, lon };
+  } catch (error) {
+    throw new Error(`Sijainnin purkaminen epäonnistui: ${error}`);
+  }
 }
-
 
 // Puretaan aika hexajonosta
-function getTimeFromHex(payload: string) {
-  const seconds = parseInt(payload.slice(16, 24), 16);
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  return `${h}:${m}:${s}`
+function getTimeFromHex(payload: string): string | null {
+  try {
+    const seconds = parseInt(payload.slice(16, 24), 16);
+    
+    if (isNaN(seconds)) {
+      return null;
+    }
+    
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    return `${h}:${m}:${s}`;
+  } catch (error) {
+    return null;
+  }
 }
-
 
 // Puretaan pölyisyys hexajonosta
-function getDustFromHex(payload: string) {
-  return parseInt(payload.slice(24, 26), 16);
+function getDustFromHex(payload: string): number | null {
+  try {
+    const dust = parseInt(payload.slice(24, 27), 16);
+    return isNaN(dust) ? null : dust;
+  } catch (error) {
+    return null;
+  }
 }
 
-
-function getHumidityFromHex(payload: string) {
-  return parseInt(payload.slice(26, 28), 16);
+// Puretaan kosteus hexajonosta
+function getHumidityFromHex(payload: string): number | null {
+  try {
+    const humidity = parseInt(payload.slice(27, 29), 16);
+    return isNaN(humidity) ? null : humidity;
+  } catch (error) {
+    return null;
+  }
 }
