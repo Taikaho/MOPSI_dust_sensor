@@ -1,23 +1,39 @@
 /*
-13.2.2026 MK - pävitetty 22.2.
+13.2.2026 MK - pävitetty 24.2.
 
-Testikoodi yhdistelmälle Seeduino Lorawan, Honeywell IH-PMC-002, DHT22 ja GPS
-- Pölynmittaustieto on haettu digitaalisen I2C-liitynnän kautta. 
-- Koodin laadinnassa on käytetty apuna AI:n luomaa IHPMC002-kirjastoa.  
-- Kytkennässä pitää olla 3,3V/5V logiikkamuunin välissä. 
-- tarvitsee kirjastot "DHT sensor library" by Adafruit ja TinyGPSplus
+Testikoodi koko laitteistolle. Koodin vaatii toimiakseen kaikki laitteet. 
+Alla on muutamia asetuksia asiaan liittyen. 
 
-Koodi mittaa 10 kertaa, sitten menee standby-tilaan ja käynnistyy 6 sek kuluttua,
-jolloin mittaussykli alkaa alusta. Kannattaa havainnoida arvoja tämän sammutuksen
-ympärillä. Etenkin isot arvot tipahtavat taas normaaleiksi. Mittausväli riippuu 
-GPS:n toiminnasta, eli mitataan aina kun uusi paikka on anturilta saatavissa. 
-(Vaikka laite on paikoillaan, gps:n signaali vaihtelee koko ajan hieman)
+Tämä koodi:
+1. mittaa pölyn määrän
+2. mittaa kosteuden (ja lämpötilan)
+3. määrittää gps:n avulla ajan ja paikan
+4. Laskee em. tiedoista Loran kautta lähetettävän datajonon
+5. Lähettää kyseisen datajonon Netmoreen koodissa määritellyin aikavälein
+(Älä lähetä liian usein, koska se 1% duty cycle)
+
+Koodi saattaa aika sjoin hidastella. Syynä on enimmäkseen GPS:n hitaus.
+Koodissa ei ole mitään varoituksia, jos se ei toimi. Lisätään niitä vasta
+lopulliseen koodiin. Tämä on laitetestausta varten. 
+
+TÄRKEITÄ HUOMATUTUKSIA
+HUOM1! Lora-lähetys on kytketty pois. Sen saa päälle loop():sta, kun poistaa
+ko. kohdan ympäriltä kommentoinnin ja asettaa sinne sopiva lähetysvälin 
+millisekunteina
+
+HUOM2! Aseta alle oma appkeysi.
+
+HUOM3! Aseta seuraava GPS valinta oikein, ennen kokeilemista
 */
+// Vaihda tähän false, jos GPS ei toimi
+bool gps_yhteys_toimii = true;
+#define APPKEY 8CF957200007DC018CF957200007DC01
+
 
 #include <Arduino.h>
 #include <Wire.h>
 #include <DHT.h>
-#include <LoRaWan.h>
+#include "LoRaWan.h"
 #include <TinyGPS++.h>
 
 // Koodissa on käytetty omaa "funktiota" Print() selkeyden vuoksi.
@@ -53,6 +69,16 @@ float lon_new = 0;
 uint8_t hours = 0;
 uint8_t minutes = 0;
 uint8_t seconds = 0;
+// Loran lähetyspuskuri
+unsigned char payload[15] = {0};
+// Union-tietue, jolla kokonaislukujen yksittäiset tavut
+// saadaan siirrettylä payloadiin. (create_data-funktio)
+union Data {
+    uint32_t i;
+    unsigned char c[4];
+};
+// Lora-lähtysten ajastin
+unsigned long time_counter = millis();
 
 //FUNKTIOIDEN ESITTELYT
 // Serial monitorin tulostus
@@ -64,12 +90,16 @@ void measure_dust();
 // Koodi napattu datasheetistä
 unsigned char Calc_CRC8(unsigned char *data, unsigned char Num);
 // DHT22 - Mittaa lämpötilan ja kosteuden 
+// Pölyanturin sammutus/käynnistys
+void dust_boot();
 void measure_temp_rh();
 // GPS-datan mittausfunktio
 void measure_gps();
 // Datapaketin muodostaminen
-// type A - init viesti, type B - mittausviesti, type C -lopetusviesti
-String create_data(char type);
+void create_data();
+// LoraWAN-lähetys, palauttaa true, jos ok. 
+void send_lora();
+
 
 void setup()
 {
@@ -79,43 +109,30 @@ void setup()
     dht22.begin();
     Wire.begin();
 
+    // Alustetaan Lora-radio
+    lora.init();
+    lora.setDeviceReset();
+    lora.setKey("0", "0", "APPKEY"); 
+    while(!lora.setOTAAJoin(JOIN));
+
     // Käynnistetään pölyanturi measurement moodiin
     Wire.beginTransmission(comm_addr);
     Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); Wire.write(0x00); Wire.write(0xF6);
     Wire.endTransmission();
 
-    delay(1000);
+    delay(3000);
 }
  
+
 void loop()
 {
     // Pölyarvojen mittaus
     // anturi sammutetaan joka 10. mittauskerta
     if (count == 11){
-        Print("UUDELLEENKÄYNNISTYS ");
-        count = 1;
-        // Sammutetaan pölyanturi stand by moodiin
-        Wire.beginTransmission(comm_addr);
-        Wire.write(0x01); Wire.write(0x04);
-        Wire.endTransmission();
-        // Hieman visuaalisuutta. :) 
-        for (uint8_t i=0;i<20;i++){
-            Print(".");
-            delay(300);
-        }
-        Println();
-        // Käynnistetään pölyanturi measurement moodiin
-        Wire.beginTransmission(comm_addr);
-        Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); Wire.write(0x00); Wire.write(0xF6);
-        Wire.endTransmission();
-        delay(10);
-        // Mitataan pölyarvot
-        measure_dust();
+        dust_boot();
     }
-    else {
-        // Mitataan pölyarvot
-        measure_dust();
-    }
+    // Mitataan pölyarvot
+    measure_dust();
     
     // DHT22 - lämpötilan ja kosteuden mittaus
     measure_temp_rh();
@@ -123,20 +140,33 @@ void loop()
     // GPS - paikan ja ajan mittaus
     measure_gps();
 
-    // Luodaan lähetettävä merkkijono
-    loradata = create_data('A');
+    // Luodaan Loralla lähetettävä datajono
+    create_data();
     
-    // Tulostetaan mittaukset vasta kun on uusi paikka saatu
-    if (lat_old != lat_new || lon_old !=lon_new){
-        lat_old = lat_new;
-        lon_old = lon_new;
+    // Tulostetaan mittaukset vasta kun uusi paikkatieto on päivittinyt.
+    // Koodin alusta voi valita toiminnan ilman gps:ää.
+    if (gps_yhteys_toimii == true){
+        if (lat_old != lat_new || lon_old !=lon_new){
+            lat_old = lat_new;
+            lon_old = lon_new;
+            serial_print();
+        }
+    } else {
         serial_print();
     }
+
+    /* KYTKE LORA-LÄHETYS PÄÄLLE POISTAMALLA TÄSTÄ KOMMENTOINTI
+    // Lähettää loraviestin 10 min välein. 
+    if (millis() - time_counter > 600000){
+        send_lora();
+        time_counter = millis();
+    } 
+    */ 
 
     delay (7000);
 }
 
-String create_data(char type)
+void create_data()
 {
     // Lukumuunnokset
     // Muunnetaan lat kokonaisluvuksi
@@ -146,34 +176,37 @@ String create_data(char type)
     // Lasketaan aika sekunteina
     uint32_t time = hours*3600 + minutes*60 + seconds;
     // Haetaan PM10 mittausarvo
-    uint8_t dust = dustbuf[9]*256+dustbuf[10]; 
+    uint32_t dust = dustbuf[9]*256+dustbuf[10]; 
     // Muunnetaan kosteus kokonaisluvuksi
-    uint8_t moisture = round(humidity);
-
-    // Luodaan merkkijono, johon lähetettävät arvot tallennetaan
-    char data[50];
-    sprintf(data, "%07d;%07d;%05d;%02d;%02d", lat_i, lon_i, time, dust, moisture);
-    return data;
-}
-
-void measure_gps()
-{
-    // Tutkitaan, onko GPS:n sarjaportissa dataa
-    while (Serial2.available() > 0) {
-        // Luetaan dataa sarjaportista
-        if (gps.encode(Serial2.read())) {
-            // Kun paikkatieto on saatu luettua
-            if (gps.location.isValid()) {
-                lat_new = gps.location.lat();
-                lon_new = gps.location.lng();
-            } 
-            if (gps.time.isValid()) {
-                hours = gps.time.hour();
-                minutes= gps.time.minute();
-                seconds = gps.time.second();
-            } 
-        }
+    uint32_t moisture = round(humidity);
+ 
+    // Sijoitetaan ed. luvut "payload"-taulukkooon
+    // LoraWan-siirto hyväksyy vain unsigned char -tyypin. 
+    Data uni;
+    // Sijoitetaan latitudi-arvo unionin kokonaislukuun
+    // luetaan tämä kokonaisluku char[]:lla payloadiin tavuiksi 0...3
+    uni.i = lat_i;
+    for (int i=3;i>=0;i--){
+        payload[i] = uni.c[3-i];
     }
+    // luetaan longitudi-arvo -> payloadiin tavuiksi 4...7
+    uni.i = lon_i;
+    for (int i=3;i>=0;i--){
+        payload[i+4] = uni.c[3-i];
+    }
+    // luetaan aika -> payloadiin tavuiksi 8...11
+    uni.i = time;
+    for (int i=3;i>=0;i--){
+        payload[i+8] = uni.c[3-i];
+    }
+    // luetaan pölyarvo -> payloadiin tavuiksi 12...13
+    uni.i = dust;
+    for (int i=1;i>=0;i--){
+        payload[i+12] = uni.c[1-i];
+    }
+    // luetaan kosteusarvo -> payloadiin tavuksi 14
+    uni.i = moisture;
+    payload[14] = uni.c[0]; 
 }
 
 void serial_print()
@@ -229,9 +262,50 @@ void serial_print()
     if (seconds<10) Print("0");Println(seconds);
 
     // Lähetettävä datajono
-    Println("LoRaWanin datajono: (27 tavua)");
-    Println("- lat    ;lon    ;time ;PM;RH");
-    Print("- ");Println(loradata);Println();  
+    Println("LoRaWanin datajono: (15 tavua, unsigned char):");
+    Println("(latitude (4), longitude (4), time (4), dust (2), moisture(1))");
+    for (int i=0;i<15;i++){
+        Print(payload[i]);Print(" ");
+    }
+    Println();
+    Println("Samat hexoina:");
+    for (int i=0;i<15;i++){
+        Print(payload[i], HEX);Print(" ");
+    }
+    Println(); 
+}
+
+void send_lora()
+{
+    Println();Println("Lähetetään viestiä!");
+    lora.transferPacket(payload, sizeof(payload), 10);
+    Println("Viesti lähetetty!");Println(); 
+}
+
+void measure_gps()
+{
+    // Tutkitaan, onko GPS:n sarjaportissa dataa
+    while (Serial2.available() > 0) {
+        // Luetaan dataa sarjaportista
+        if (gps.encode(Serial2.read())) {
+            // Kun paikkatieto on saatu luettua
+            if (gps.location.isValid()) {
+                lat_new = gps.location.lat();
+                lon_new = gps.location.lng();
+            } 
+            if (gps.time.isValid()) {
+                hours = gps.time.hour();
+                minutes= gps.time.minute();
+                seconds = gps.time.second();
+            } 
+        }
+    }
+}
+
+void measure_temp_rh() 
+{
+    humidity = dht22.readHumidity();
+    temperature = dht22.readTemperature();
 }
 
 void measure_dust()
@@ -248,10 +322,26 @@ void measure_dust()
     }
 }
 
-void measure_temp_rh() 
+void dust_boot()
 {
-    humidity = dht22.readHumidity();
-    temperature = dht22.readTemperature();
+    Print("UUDELLEENKÄYNNISTYS ");
+    count = 1;
+    // Sammutetaan pölyanturi stand by moodiin
+    Wire.beginTransmission(comm_addr);
+    Wire.write(0x01); Wire.write(0x04);
+    Wire.endTransmission();
+    // Hieman visuaalisuutta. :) 
+    for (uint8_t i=0;i<20;i++){
+        Print(".");
+        delay(300);
+    }
+    Println();
+    // Käynnistetään pölyanturi measurement moodiin
+    Wire.beginTransmission(comm_addr);
+    Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); 
+        Wire.write(0x00); Wire.write(0xF6);
+    Wire.endTransmission();
+    delay(10);
 }
 
 unsigned char Calc_CRC8(unsigned char *data, unsigned char Num) 
