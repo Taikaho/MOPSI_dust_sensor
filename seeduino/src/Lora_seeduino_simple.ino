@@ -17,14 +17,18 @@ char appkey[] = "8CF957200007DC018CF957200007DC01";
 
 void setup(void)
 {
-
     SerialUSB.begin(115200);
-    
+    delay (10000);
+
+    SerialUSB.println("Alustetaan Loraa");
     lora.init();
     lora.setDeviceReset();
     lora.setKey("0", "0", appkey); 
 
-    while(!lora.setOTAAJoin(JOIN));
+    while(!lora.setOTAAJoin(JOIN)){
+        SerialUSB.println("Odotetaan yhteyttä Digitaan...");
+        delay (2000);
+    }
 
     if (lora.transferPacket(test_payload, sizeof(test_payload), 10)){
         SerialUSB.println("Lähetys onnistui!");
