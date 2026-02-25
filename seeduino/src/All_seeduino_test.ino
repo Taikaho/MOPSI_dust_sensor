@@ -21,10 +21,11 @@ lopulliseen koodiin. Tämä on laitetestausta varten.
 TÄRKEITÄ HUOMATUTUKSIA
 HUOM 1! Aseta alle oma appkeysi. Se tulee olla sama kuin Netmoressa
 
-HUOM 2! Aseta seuraava GPS valinta oikein, ennen kokeilemista
+HUOM 2! Aseta seuraava GPS valinta oikein, ennen kokeilemista. 
+Jos käytätä laitetta sisllä, GPS ei luultavasti saa signaalia. 
 
 HUOM 3! Lora-lähetys on kytketty pois. Aseta "true", jos haluat että 
-Lora lähettää. Aseta myös aika (seknteina), miten usein. Oletus on 600s/10min. 
+Lora lähettää. Aseta myös aika (sekunteina), miten usein. Oletus on 600s/10min. 
 */
 
 // ASETUKSET - MUUTA TARVITTAESSA
