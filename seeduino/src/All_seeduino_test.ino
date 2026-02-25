@@ -1,8 +1,10 @@
 /*
-13.2.2026 MK - pävitetty 24.2.
+13.2.2026 MK - pävitetty 25.2.
 
 Testikoodi koko laitteistolle. Koodin vaatii toimiakseen kaikki laitteet. 
-Alla on muutamia asetuksia asiaan liittyen. 
+
+HUOM! Ohjelma toimi vain Arduino IDE:llä. VSCode ei jostain syytä tunnista 
+Serial2-porttia, joka Seeeduino-kortin GPS-portti. Vikaa tutkitaan... (MK)
 
 Tämä koodi:
 1. mittaa pölyn määrän
@@ -17,17 +19,19 @@ Koodissa ei ole mitään varoituksia, jos se ei toimi. Lisätään niitä vasta
 lopulliseen koodiin. Tämä on laitetestausta varten. 
 
 TÄRKEITÄ HUOMATUTUKSIA
-HUOM1! Lora-lähetys on kytketty pois. Sen saa päälle loop():sta, kun poistaa
-ko. kohdan ympäriltä kommentoinnin ja asettaa sinne sopiva lähetysvälin 
-millisekunteina
+HUOM 1! Aseta alle oma appkeysi. Se tulee olla sama kuin Netmoressa
 
-HUOM2! Aseta alle oma appkeysi.
+HUOM 2! Aseta seuraava GPS valinta oikein, ennen kokeilemista
 
-HUOM3! Aseta seuraava GPS valinta oikein, ennen kokeilemista
+HUOM 3! Lora-lähetys on kytketty pois. Aseta "true", jos haluat että 
+Lora lähettää. Aseta myös aika (seknteina), miten usein. Oletus on 600s/10min. 
 */
-// Vaihda tähän false, jos GPS ei toimi
-bool gps_yhteys_toimii = true;
+
+// ASETUKSET - MUUTA TARVITTAESSA
 #define APPKEY 8CF957200007DC018CF957200007DC01
+bool gps_yhteys_toimii = true;
+bool lora_radio_lahettaa = false;
+int loran_lahtysvali = 600;
 
 
 #include <Arduino.h>
@@ -103,11 +107,13 @@ void setup()
     dht22.begin();
     Wire.begin();
 
-    // Alustetaan Lora-radio
-    lora.init();
-    lora.setDeviceReset();
-    lora.setKey("0", "0", "APPKEY"); 
-    while(!lora.setOTAAJoin(JOIN));
+    if (lora_radio_lahettaa == true){
+        // Alustetaan Lora-radio
+        lora.init();
+        lora.setDeviceReset();
+        lora.setKey("0", "0", "APPKEY"); 
+        while(!lora.setOTAAJoin(JOIN));
+    }
 
     // Käynnistetään pölyanturi measurement moodiin
     Wire.beginTransmission(comm_addr);
@@ -150,13 +156,13 @@ void loop()
         serial_print();
     }
 
-    /* KYTKE LORA-LÄHETYS PÄÄLLE POISTAMALLA TÄSTÄ KOMMENTOINTI
-    // Lähettää loraviestin 2 min välein. 
-    if (millis() - send_time > 120000){
-        send_lora();
-        send_time = millis();
-    } 
-    */
+    if (lora_radio_lahettaa == true){
+        // Lähettää lora-viestin 10 min välein (ks. alun asetukset). 
+        if (millis() - send_time > loran_lahtysvali*1000){
+            send_lora();
+            send_time = millis();
+        } 
+    }
 
     delay (7000);
 }
@@ -194,7 +200,7 @@ void create_data()
 
 void serial_print()
 {
-    Print("\nMittaus nro: "); Print(count++);
+    Print("\nMittaus nro: "); Println(count++);
     Print("I2C: ");Print(returned_bytes);Println(" tavua luettu.");
 
     // Tulosteet: ks. järjestys data-sheetistä
@@ -260,7 +266,7 @@ void serial_print()
 
 void send_lora()
 {
-    Println();Println("Lähetetään viestiä!");
+    Println();Println("Lähetetään Lora-viestiä!");
     lora.transferPacket(payload, sizeof(payload), 10);
     Println("Viesti lähetetty!");Println(); 
 }
@@ -307,7 +313,7 @@ void measure_dust()
 
 void dust_boot()
 {
-    Print("UUDELLEENKÄYNNISTYS ");
+    Println();Print("UUDELLEENKÄYNNISTYS ");
     count = 1;
     // Sammutetaan pölyanturi stand by moodiin
     Wire.beginTransmission(comm_addr);
