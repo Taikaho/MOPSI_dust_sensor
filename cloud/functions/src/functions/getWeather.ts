@@ -126,8 +126,8 @@ async function getWeatherData(req: HttpRequest, context: InvocationContext) {
     mopsi: PROJECT_ID,
     device: body.devEui,
     ts: time,
-    lat: Number(lat.toFixed(4)),
-    lon: Number(lon.toFixed(4)),
+    lat: Number(lat.toFixed(5)),
+    lon: Number(lon.toFixed(5)),
     dust,
     humidity,
     temperature: weather.current.temperature_2m,
@@ -195,7 +195,7 @@ function getTimeFromHex(payload: string): string | null {
 // Puretaan pölyisyys hexajonosta
 function getDustFromHex(payload: string): number | null {
   try {
-    const dust = parseInt(payload.slice(24, 27), 16);
+    const dust = parseInt(payload.slice(24, 28), 16);
     return isNaN(dust) ? null : dust;
   } catch (error) {
     return null;
@@ -205,7 +205,7 @@ function getDustFromHex(payload: string): number | null {
 // Puretaan kosteus hexajonosta
 function getHumidityFromHex(payload: string): number | null {
   try {
-    const humidity = parseInt(payload.slice(27, 29), 16);
+    const humidity = parseInt(payload.slice(28, 30), 16);
     return isNaN(humidity) ? null : humidity;
   } catch (error) {
     return null;
