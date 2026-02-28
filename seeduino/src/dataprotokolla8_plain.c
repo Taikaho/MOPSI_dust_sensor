@@ -9,15 +9,15 @@
  * 
  * Tämä on laskennan pelkistetty esitys ilman kommentointeja! 
  * 
- * HUOM! Tulostuksissa on käytetty ei C-standardin mukaista %b -muotoilua, 
- * joka voi aiheuttaa ongelmia/varoituksia riippuen C-kääntäjästä. 
+ * HUOM! Tulostuksissa on käytetty riveillä 82..86 ei C-standardin mukaista %b 
+ * -muotoilua, mikä voi aiheuttaa ongelmia/varoituksia riippuen C-kääntäjästä. 
  * 
  * Esimerkki mittausarvoista
- * uint32_t lat = 604524;		//	60.4524 N - 59.0		
- * uint32_t lon = 222781;		//	22.2781 E - 19.0
- * uint32_t time = 44577;		//	12:22:57 GMT		
- * uint32_t dust = 37;			//	37  µm/m³	
- * uint32_t moist = 81;			//	81 %RH
+ * latitude = 604524;		//	60.4524 N		
+ * longitude = 222781;		//	22.2781 E
+ * time_in_sec = 44577;		//	12:22:57 GMT		
+ * dust_PM10= 37;			//	37  µm/m³	
+ * moisture = 81;			//	81 % RH
 */
 
 #include <stdio.h>
