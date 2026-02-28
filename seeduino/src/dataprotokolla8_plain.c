@@ -9,12 +9,15 @@
  * 
  * Tämä on laskennan pelkistetty esitys ilman kommentointeja! 
  * 
+ * HUOM! Tulostuksissa on käytetty ei C-standardin mukaista %b -muotoilua, 
+ * joka voi aiheuttaa ongelmia/varoituksia riippuen C-kääntäjästä. 
+ * 
  * Esimerkki mittausarvoista
- * uint32_t lat = 14524;		//	60.4524 N - 59.0		
- * uint32_t lon = 32781;		//	22.2781 E - 19.0
- * uint32_t time = 22288;		//	12:22:57 GMT		
+ * uint32_t lat = 604524;		//	60.4524 N - 59.0		
+ * uint32_t lon = 222781;		//	22.2781 E - 19.0
+ * uint32_t time = 44577;		//	12:22:57 GMT		
  * uint32_t dust = 37;			//	37  µm/m³	
- * uint32_t moist = 45;			//	81 %RH
+ * uint32_t moist = 81;			//	81 %RH
 */
 
 #include <stdio.h>
@@ -22,11 +25,11 @@
 	
 // *************************************************	
 //ASETA TÄHÄN MITTAUSARVOT - älä muuta muuta koodia! 
-uint32_t lat = 14524;			
-uint32_t lon = 32781;		
-uint32_t time = 22288;				
-uint32_t dust = 37;				
-uint32_t moist = 45;	
+uint32_t latitude = 	604524;			
+uint32_t longitude = 	222781;		
+uint32_t time_in_sec = 	44577;				
+uint32_t dust_pm10 = 	37;				
+uint32_t moisture = 	81;	
 // *************************************************	
 	
 	
@@ -34,7 +37,8 @@ uint32_t moist = 45;
 unsigned char data[8] = {0};
 
 // Apumuuttujia
-uint32_t siirto, lat2, lon2, time2, moist2, dust2;	
+uint32_t lat, lon, time, moist, dust;	
+uint32_t lat2, lon2, time2, moist2, dust2;	
 	
 // Apufunktio tulostamaan koko datajono
 void print_data(unsigned char *data);
@@ -47,17 +51,39 @@ union U {
 
 int main()
 {
+	// ALKUMUUNNOKSET
+	// Muutetaan mittausarvot lähetysmuotoon (ks. dokumentti)
+	// Vähennetään latitudista offset: 59,0000º
+	lat = latitude - 590000;
+	// Vähennetään longitudista offset: 19,0000º
+	lon = longitude - 190000;
+	// Jaetaan aika kahdella
+	time = time_in_sec/2;
+	// Siirretään pölymittausrvo sellaisenaan
+	dust = dust_pm10;
+	// Vähennetään kosteudesta offset: 37%
+	if (moisture > 37)
+		moist = moisture - 37;
+	else
+		moist = 0;
+		
 	// Alkutulostus
-	printf("\nTulostetaan datajono ja mittausarvot\n"); 
-	printf("latitudi\t%d\n", lat); 
-	printf("longitudi\t%d\n", lon); 
-	printf("time\t\t%d\n", time); 
-	printf("dust\t\t%d\n", dust); 
-	printf("moisture\t%d\n", moist); 
-	printf("\nData hexoina\t");					
+	printf("\nTulostetaan lähettävät mittausarvot\n"); 
+	printf("latitudi\t%d\n", latitude); 
+	printf("longitudi\t%d\n", longitude); 
+	printf("time\t\t%d\n", time_in_sec); 
+	printf("dust\t\t%d\n", dust_pm10); 
+	printf("moisture\t%d\n", moisture);	
+	printf("\nData[8] alussa:\t");				
 	for (int i = 0; i<8; i++){					 
 		printf("%02X ", data[i]);  						
 	}
+	printf("\n\nTulostetaan mittausten lähetysmuodot\n"); 
+	printf("lat\t\t%d\t\t(17b) %017b\n", lat, lat); 
+	printf("lon\t\t%d\t\t(17b) %017b\n", lon, lon); 
+	printf("time\t\t%d\t\t(16b) %016b\n", time, time); 
+	printf("dust\t\t%d\t\t (8b) %08b\n", dust, dust); 
+	printf("moist\t\t%d\t\t (6b) %06b\n", moist, moist); 
 	
 	// TALLENNUS
 	// latitudi
@@ -78,7 +104,14 @@ int main()
 	// Kosteus
 	data[7] = data[7] | moist >> 0;
 
-
+	// "LÄHETYS"
+	printf("\nTähän tulee Lora-lähetys ... \n\n");
+	printf("Data[8]:\t");					
+	for (int i = 0; i<8; i++){					 
+		printf("%02X ", data[i]); 
+	}
+	printf("\n\n... ja vihdoin Azuressa\n\n");
+	
 	// PURKU
 	// Latitudi
 	uni.c[0] = data[3];
@@ -104,18 +137,32 @@ int main()
 	// Kosteus
 	moist2 = uni.i >> 0 & 0x0000003F;			
 	
+	// LOPPUMUUNNOKSET
+	// Muutetaan mittausarvot takaisin alkuperäiseen muotoon
+	// Vähennetään latitudista offset: 59,0000º
+	lat = lat2 + 590000;
+	// Vähennetään longitudista offset: 19,0000º
+	lon = lon2 + 190000;
+	// Jaetaan aika kahdella
+	time = time2*2;
+	// Siirretään pölymittausrvo sellaisenaan
+	dust = dust2;
+	// Vähennetään kosteudesta offset: 37%
+	if (moist2 == 0)
+		moist = 0;
+	else
+		moist = moist2 + 37;
+		
 	// Lopputulostus
-	printf("\n\nTulostetaan datajonosta puretut arvot\n"); 
-	printf("latitudi\t%d\n", lat2); 
-	printf("longitudi\t%d\n", lon2); 
-	printf("time\t\t%d\n", time2); 
-	printf("dust\t\t%d\n", dust2); 
-	printf("moisture\t%d\n", moist2); 
-	printf("\nData hexoina\t");					
-	for (int i = 0; i<8; i++){					 
-		printf("%02X ", data[i]);  						
-	}
-
+	printf("Tulostetaan datajonosta puretut ja offset-korjatut arvot\n"); 
+	printf("latitudi\t%d\n", lat); 
+	printf("longitudi\t%d\n", lon); 
+	printf("time\t\t%d\n", time); 
+	printf("dust\t\t%d\n", dust); 
+	if (moist == 0)
+		printf("moisture\t<37 \x0a\n"); 
+	else
+		printf("moisture\t%d\n", moist); 
 }
 
 
