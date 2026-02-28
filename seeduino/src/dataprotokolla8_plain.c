@@ -139,15 +139,16 @@ int main()
 	
 	// LOPPUMUUNNOKSET
 	// Muutetaan mittausarvot takaisin alkuperäiseen muotoon
-	// Vähennetään latitudista offset: 59,0000º
+	// Lisätään latitudiin offset: 59,0000º
 	lat = lat2 + 590000;
-	// Vähennetään longitudista offset: 19,0000º
+	// Lisätään lonmgitudiin offset: 19,0000º
 	lon = lon2 + 190000;
-	// Jaetaan aika kahdella
+	// Kerrotaan aika kahdella
 	time = time2*2;
 	// Siirretään pölymittausrvo sellaisenaan
 	dust = dust2;
-	// Vähennetään kosteudesta offset: 37%
+	// Lisätään kosteuteen offset: 37%
+	// Arvo 0 indikoi, että kosteus on < 37%, mutta ei tarkemmin tiedossa. 
 	if (moist2 == 0)
 		moist = 0;
 	else
