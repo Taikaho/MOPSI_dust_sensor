@@ -1,10 +1,7 @@
 /*
-13.2.2026 MK - pävitetty 25.2.
+13.2.2026 MK - pävitetty 28.2.
 
 Testikoodi koko laitteistolle. Koodin vaatii toimiakseen kaikki laitteet. 
-
-HUOM! Ohjelma toimi vain Arduino IDE:llä. VSCode ei jostain syytä tunnista 
-Serial2-porttia, joka Seeeduino-kortin GPS-portti. Vikaa tutkitaan... (MK)
 
 Tämä koodi:
 1. mittaa pölyn määrän
@@ -26,11 +23,15 @@ Jos käytätä laitetta sisllä, GPS ei luultavasti saa signaalia.
 
 HUOM 3! Lora-lähetys on kytketty pois. Aseta "true", jos haluat että 
 Lora lähettää. Aseta myös aika (sekunteina), miten usein. Oletus on 600s/10min. 
+
+HUOM 4! Jos käytät ohjelmaa VSCodella, niin Serial2.xxx pitää vaihtaa muotoon Serial.xxx
+Näitä on 3kpl, riveillä: 108, 279 ja 281.
 */
 
 // ASETUKSET - MUUTA TARVITTAESSA
 #define APPKEY 8CF957200007DC018CF957200007DC01
-bool gps_yhteys_toimii = true;
+// Aseta käytön mukaan: GPS ei toimi juurikaan sisätiloissa. 
+bool gps_yhteys_toimii = false;
 bool lora_radio_lahettaa = false;
 int loran_lahtysvali = 600;
 
