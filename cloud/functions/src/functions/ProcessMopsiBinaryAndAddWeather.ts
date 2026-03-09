@@ -36,14 +36,10 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   // Tallennetaan body-objektiin devEui ja payload, jotta ne voidaan käyttää myöhemmin
   const body: RequestBody = { devEui: devEui, payload: payload };
 
-  let lat: number, lon: number, time: string, dust: number, humidity: number;
-  try {
-    ({ lat, lon, time, dust, humidity } = parsePayload(body.payload));
-  } catch (error) {
-    context.log("Virhe payloadin purkamisessa", error);
-    return { status: 400, body: "Virheellinen payload" };
-  }
+  let lat: number;
+  let lon: number;
 
+  ({ lat, lon } = getLocationFromPayload(body.payload));
   if (isNaN(lat) || isNaN(lon)) {
     context.log("Virheelliset koordinaatit payload:ista");
     return { status: 400, body: "Virheelliset koordinaatit" };
@@ -84,6 +80,15 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   }
 
   // Rakennetaan "enriched" payload
+  const time = getTimeFromPayload(body.payload);
+  const dust = getDustFromPayload(body.payload);
+  const humidity = getHumidityFromPayload(body.payload);
+  
+  if (time === null || dust === null || humidity === null) {
+    context.log("Virhe heksa-datan purkamisessa");
+    return { status: 400, body: "Virheellinen aika, pöly tai kosteus" };
+  }
+  
   const enriched = {
     mopsi: PROJECT_ID,
     device: body.devEui,
@@ -120,26 +125,26 @@ app.http('processMopsiBinaryAndAddWeather', {
 });
 
 
-// Apufunktio: muodostaa 8-tavuisen Uint8Array hex-jonosta
+// Muodostaa 8-tavuisen Uint8Arrayn hex-jonosta. Sama kuin C-koodin unsigned char data[8] = {0};
 function payloadBytes(payload: string): Uint8Array {
   const b = new Uint8Array(8);
   for (let i = 0; i < 8; i++) b[i] = parseInt(payload.slice(i * 2, i * 2 + 2), 16);
   return b;
 }
 
-// Apufunktio: muodostaa unsigned 32-bit BigEndian-luvun neljästä tavusta
-function word32(b0: number, b1: number, b2: number, b3: number): number {
-  return ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0;
+// Muodostaa unsigned 32-bit BigEndian-luvun neljästä tavusta
+function data32Bit(b0: number, b1: number, b2: number, b3: number): number {
+  return ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0; // Bittisiirtojen jälkeen Or-operaatio yhdistää tavut yhdeksi pötköksi ja >>> 0 varmistaa, että tulos on unsigned
 }
 
 // Puretaan sijainti hexajonosta (dataprotokolla8)
 // lat: tavut 0–3 (17 bittiä, offset +590000, yksikkö astetta×10000)
 // lon: tavut 1–4 (17 bittiä, offset +190000, yksikkö astetta×10000)
-function getLocationFromHex(payload: string): { lat: number, lon: number } {
+function getLocationFromPayload(payload: string): { lat: number, lon: number } {
   try {
     const b = payloadBytes(payload);
-    const lat2 = (word32(b[0], b[1], b[2], b[3]) >>> 15) & 0x1FFFF;
-    const lon2 = (word32(b[1], b[2], b[3], b[4]) >>> 6)  & 0x1FFFF;
+    const lat2 = (data32Bit(b[0], b[1], b[2], b[3]) >>> 15) & 0x1FFFF; // Kutsutaan data32Bit-funktiota, joka yhdistää tavut 0-3 yhdeksi 32-bittiseksi luvuksi, sitten oikealle 15 bittiä ja maskataan 17 bitillä
+    const lon2 = (data32Bit(b[1], b[2], b[3], b[4]) >>> 6)  & 0x1FFFF;
     const lat = (lat2 + 590000) / 10000;
     const lon = (lon2 + 190000) / 10000;
     if (isNaN(lat) || isNaN(lon)) throw new Error("Virheelliset koordinaatit");
@@ -151,10 +156,10 @@ function getLocationFromHex(payload: string): { lat: number, lon: number } {
 
 // Puretaan aika hexajonosta (dataprotokolla8)
 // Tavut 4–7, 16 bittiä, kerrotaan kahdella → sekunteja päivän alusta
-function getTimeFromHex(payload: string): string | null {
+function getTimeFromPayload(payload: string): string | null {
   try {
     const b = payloadBytes(payload);
-    const seconds = ((word32(b[4], b[5], b[6], b[7]) >>> 14) & 0xFFFF) * 2;
+    const seconds = ((data32Bit(b[4], b[5], b[6], b[7]) >>> 14) & 0xFFFF) * 2;
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
     const s = seconds % 60;
@@ -166,10 +171,10 @@ function getTimeFromHex(payload: string): string | null {
 
 // Puretaan pölyisyys hexajonosta (dataprotokolla8)
 // Tavut 4–7, 8 bittiä
-function getDustFromHex(payload: string): number | null {
+function getDustFromPayload(payload: string): number | null {
   try {
     const b = payloadBytes(payload);
-    return (word32(b[4], b[5], b[6], b[7]) >>> 6) & 0xFF;
+    return (data32Bit(b[4], b[5], b[6], b[7]) >>> 6) & 0xFF;
   } catch (error) {
     return null;
   }
@@ -177,10 +182,10 @@ function getDustFromHex(payload: string): number | null {
 
 // Puretaan kosteus hexajonosta (dataprotokolla8)
 // Tavut 4–7, 6 bittiä, offset +37% (arvo 0 = kosteus < 37%)
-function getHumidityFromHex(payload: string): number | null {
+function getHumidityFromPayload(payload: string): number | null {
   try {
     const b = payloadBytes(payload);
-    const moist2 = word32(b[4], b[5], b[6], b[7]) & 0x3F;
+    const moist2 = data32Bit(b[4], b[5], b[6], b[7]) & 0x3F;
     return moist2 === 0 ? 0 : moist2 + 37;
   } catch (error) {
     return null;

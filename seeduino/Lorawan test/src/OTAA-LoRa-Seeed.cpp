@@ -22,12 +22,9 @@ int loopcount = 0;
 int sentCount;
 int ackCount;
 
-unsigned char test_payload[14] = {
-  0x00, 0x62, 0xE3, 0x3C,   // lat  = 64.80700°
-  0x00, 0x27, 0xA7, 0xC2,   // lon  = 25.98850°
-  0x00, 0x00, 0xAE, 0xC0,   // time = 44736 s (12:25:36)
-  0x1A,                     // dust = 26 µg/m³
-  0x4D                      // RH   = 77 %
+unsigned char test_payload[8] = {
+  0x1C, 0x5E, 0x20, 0x03,
+  0x55, 0xC4, 0x09, 0x6C
 };
 
 void setup(void)
