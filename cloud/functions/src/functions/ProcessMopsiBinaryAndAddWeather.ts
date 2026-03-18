@@ -1,10 +1,5 @@
 import { app, HttpRequest, output, InvocationContext } from "@azure/functions";
 
-type RequestBody = {
-  devEui: string;
-  payload: string;
-};
-
 // MongoDB:n vaatimaa otsikkoa varten
 const PROJECT_ID = 1
 
@@ -20,6 +15,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   // Luetaan HTTP pyyntö ja tallennetaan "raakatekstiksi".
   const rawBody = await req.text();
 
+  // Parsitaan raakadata JSON:ksi.
   let parsed: any;
   try {
     parsed = JSON.parse(rawBody);
@@ -29,48 +25,61 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   }
 
   // Netmore lähettää objektin { DevEUI_uplink: { DevEUI: string, payload_hex: string } }
+  // Tallennetaan devEUI ja payload omiin muuttujiinsa.
   const msg = parsed.DevEUI_uplink;
   const devEui = msg?.DevEUI ?? "DevEui_ei_ole_tiedossa";
   const payload = msg?.payload_hex ?? "payloadia_ei_saatu";
 
-  // Tallennetaan body-objektiin devEui ja payload, jotta ne voidaan käyttää myöhemmin
-  const body: RequestBody = { devEui: devEui, payload: payload };
-
+  // Puretaan ensin sijainti payloadista säähakua varten.
   let lat: number;
   let lon: number;
 
-  ({ lat, lon } = getLocationFromPayload(body.payload));
+  ({ lat, lon } = getLocationFromPayload(payload));
   if (isNaN(lat) || isNaN(lon)) {
     context.log("Virheelliset koordinaatit payload:ista");
     return { status: 400, body: "Virheelliset koordinaatit" };
   }
 
 
-  // Tässä kootaan URL-pyyntö sääpalveluun, joka hakee säätiedot koordinaattien ja ajankohdan perusteella
-  const deviceTime = msg?.Time ?? new Date().toISOString();
-  const isoHour = deviceTime.slice(0, 13); // YYYY-MM-DDTHH muoto
+  // Puretaan aika payloadista ja käytetään säähaun ajankohtana
+  const time = getTimeFromPayload(payload);
+  if (time === null) {
+    context.log("Virheellinen aika payload:ista");
+    return { status: 400, body: "Virheellinen aika payload:issa" };
+  }
+  // Muodostetaan aikaleima 15 minuutin tarkkuudella, joka on Open-Meteon minutely_15 vaatimuksena.
+  const [h, m] = time.split(':').map(Number);
+  const payloadHour = String(h).padStart(2, '0'); // padStart lisää tarvittaessa etunollan, jotta saadaan aina 2 numeroa
+  const roundedMin = String(Math.floor(m / 15) * 15).padStart(2, '0'); // pyöristetään alas lähimpään 15 min
+  const datePart = (msg?.Time ?? new Date().toISOString()).slice(0, 10); // YYYY-MM-DD
+  const isoMinute = `${datePart}T${payloadHour}:${roundedMin}`; // YYYY-MM-DDTHH:MM muoto
 
+  // Muodostetaan Open-Meteo apin URL.
   const url =
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${lat}` +
     `&longitude=${lon}` +
-    `&hourly=temperature_2m,wind_speed_10m,precipitation` +
+    `&minutely_15=temperature_2m,wind_speed_10m,precipitation` +
     `&timezone=UTC` +
-    `&start_hour=${isoHour}:00` +
-    `&end_hour=${isoHour}:00`;
+    `&start_minutely_15=${isoMinute}` +
+    `&end_minutely_15=${isoMinute}`;
 
   // Tässä lähetetään URL-pyyntö sääpalveluun
   let weather: any;
   try {
-    const response = await fetch(url);
+    // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti. 
+    // Tässä odotetaan vastauksen saapumista ja tallennetaan se response-muuttujaan.
+    const response = await fetch(url); 
     if (!response.ok) {
       context.log(`Weather API virhe: ${response.status} ${response.statusText}`);
       return { status: 502, body: `Sää-API virhe: ${response.status}` };
     }
-    weather = await response.json(); //responce.json palauttaa objektin, joka sisältää mm. current ja hourly osiot, joista saadaan lämpötilan, tuulen nopeuden ja sateen määrän
+    // responce.json palauttaa objektin, joka sisältää pyydetyt säätiedot. 
+    // Tämä on asynkroninen operaatio, joten odotetaan sen valmistumista ennen kuin tallennetaan weather-muuttujaan.
+    weather = await response.json(); 
     
     // Validoidaan weather-objekti
-    if (!weather.hourly || typeof weather.hourly !== 'object') {
+    if (!weather.minutely_15 || typeof weather.minutely_15 !== 'object') {
       context.log("Virheellinen weather-vastaus");
       return { status: 502, body: "Säätietoja ei saatu" };
     }
@@ -79,27 +88,28 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     return { status: 502, body: "Sää-palvelun yhteys epäonnistui" };
   }
 
-  // Rakennetaan "enriched" payload
-  const time = getTimeFromPayload(body.payload);
-  const dust = getDustFromPayload(body.payload);
-  const humidity = getHumidityFromPayload(body.payload);
-  
-  if (time === null || dust === null || humidity === null) {
+  // Haetaan pöly ja kosteus paylloadista
+  const dust = getDustFromPayload(payload);
+  const humidity = getHumidityFromPayload(payload);
+
+  if (dust === null || humidity === null) {
     context.log("Virhe heksa-datan purkamisessa");
-    return { status: 400, body: "Virheellinen aika, pöly tai kosteus" };
+    return { status: 400, body: "Virheellinen pöly tai kosteus" };
   }
   
+  // Rakennetaan "enriched" payload, joka sisältää Mopsi-datan lisäksi säätiedot. 
+  // Tämä on se muoto, joka lopulta tallennetaan MongoDB:hen Azuren queue:n kautta.
   const enriched = {
     mopsi: PROJECT_ID,
-    device: body.devEui,
+    device: devEui,
     ts: time,
     lat: Number(lat.toFixed(5)),
     lon: Number(lon.toFixed(5)),
     dust,
     humidity,
-    temperature: weather.hourly.temperature_2m[0],
-    wind_speed: weather.hourly.wind_speed_10m[0],
-    rain: weather.hourly.precipitation[0] ?? null
+    temperature: weather.minutely_15.temperature_2m[0],
+    wind_speed: weather.minutely_15.wind_speed_10m[0],
+    rain: weather.minutely_15.precipitation[0] ?? null
   };
 
   // Työnnetään data Azuren queue härveliin
@@ -116,7 +126,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   };
 }
 
-// Tällä funktio rekisteröidään Azureen
+// Tällä koodi rekisteröidään Azuren Functions -ympäristöön
 app.http('processMopsiBinaryAndAddWeather', {
   methods: ['POST'],
   authLevel: 'anonymous',
@@ -124,12 +134,15 @@ app.http('processMopsiBinaryAndAddWeather', {
   extraOutputs: [outQueue],
 });
 
+// --- Apufunktiot ------------------------------------------------------------------------------
 
 // Muodostaa 8-tavuisen Uint8Arrayn hex-jonosta. Sama kuin C-koodin unsigned char data[8] = {0};
 function payloadBytes(payload: string): Uint8Array {
-  const b = new Uint8Array(8);
-  for (let i = 0; i < 8; i++) b[i] = parseInt(payload.slice(i * 2, i * 2 + 2), 16);
-  return b;
+  const intArr = new Uint8Array(8);
+  for (let i = 0; i < 8; i++) {
+    intArr[i] = parseInt(payload.slice(i * 2, i * 2 + 2), 16);
+  }
+  return intArr;
 }
 
 // Muodostaa unsigned 32-bit BigEndian-luvun neljästä tavusta
