@@ -8,25 +8,36 @@ Lopullinen sensoriohjelma
 // ASETUKSET
 bool gps_on = false;
 bool lora_on = false;
+// Koodissa on käytetty omaa "funktiota" Pr() selkeyden vuoksi.
+// Tällä siis korvataan SerialUSB.print() -komennot. 
+#define Pr SerialUSB.print
+#define Prln SerialUSB.println
+#define LED_PIN 13
 
+#define TIMER_INTERRUPT_DEBUG         0
+#define _TIMERINTERRUPT_LOGLEVEL_     0
+#define USING_TIMER_TCC             true     
+#define TIMER_INTERVAL           200
+
+#define ROUND_TIME  200 // 200 ms
 
 #include <Arduino.h>
 #include <Wire.h>
 #include <DHT.h>
-#include "LoRaWan.h"
+#include <LoRaWan.h>
 #include <TinyGPS++.h>
+#include "SAMDTimerInterrupt.h"
 
-// Koodissa on käytetty omaa "funktiota" Print() selkeyden vuoksi.
-// Tällä siis korvataan SerialUSB.print() -komennot. 
-#define Print SerialUSB.print
-#define Println SerialUSB.println
+
+
 
 // GLOBAALIT MUUTTUJAT JA FUNKTIOT
 // YLEISET
 // sekuntilaskuri mittauskierroksille
 uint16_t count = 1;
+uint16_t count_lora = 0;
 
-// HONEYWELL pölyanturi
+// HONEYWELL-pölyanturi
 // Pölyanturin käynnistys- ja sammutusfunktiot
 void dust_start();
 void dust_stop();
@@ -62,8 +73,6 @@ unsigned long time_start = 0, time_dust = 0, time_gps = 0;
 unsigned long time_lora = 0, time_moist = 0, time_payload = 0;
 
 //FUNKTIOIDEN ESITTELYT
-
-
 // DHT22 - Mittaa lämpötilan ja kosteuden 
 void moist_measure();
 // GPS-datan mittausfunktio
@@ -72,10 +81,38 @@ void measure_gps();
 void create_data();
 // LoraWAN-lähetys
 void send_lora();
+// Ledin vilkunta
+void led_timer();
+// Init selected SAMD timer
+SAMDTimer ITimer(TIMER_TCC);
+volatile bool led_on = false;
+volatile int led_count = 0;
+// 0 = ei vilku, 1 = hidas, 2 = nopea
+uint8_t led_speed = 0;
 
+void led_timer(){
+    if (led_speed == 1){
+        if (led_count >= 5){
+            digitalWrite(LED_PIN, led_on);
+            led_count = 0;
+            led_on = !led_on;
+        }
+    } 
+    else if (led_speed == 2){
+        digitalWrite(LED_PIN, led_on);
+        led_on = !led_on;
+    }
+    led_count++;
+    //Prln("*** TIMER ***");
+}
 
 void setup()
-{
+{    
+    pinMode(LED_PIN, OUTPUT);
+    digitalWrite(LED_PIN, HIGH);
+
+    ITimer.attachInterruptInterval_MS(TIMER_INTERVAL, led_timer);
+
     // Alustetaan dataväylät
     SerialUSB.begin(9600);      
     Serial2.begin(9600);  
@@ -92,40 +129,43 @@ void setup()
 */    
     // Käynnistetään pölyanturi measurement moodiin
     // Usean käynnistys alussa auttaa asettamaan mittausarvot oikealle tasolle
-    Print("Pölyanturi odottaa ..");
+    Pr("Pölyanturi odottaa ..");
     for (int i=0; i<3; i++){
         dust_start();
-        Print(".");
-        delay(2000);
+        Pr(".");
+        delay(1000);
         dust_stop();
-        Print(".");
-        delay(2000);
+        Pr(".");
+        delay(1000);
     }
     dust_start();
-    Println(" OK!");
+    Prln(" OK!");
 /*
     // Odotetaan GPS-yhteyttä
-    Print("GPS odottaa ..");
+    Pr("GPS odottaa ..");
     while (lat_new == 0){
         measure_gps();
-        Print(".");
+        Pr(".");
         delay(5000);
     }
-    Println("GPS OK!");
+    Prln("GPS OK!");
     delay(1000);
 */
     // Mittaa 10. ensimmäistä pölyarvoa ja tulostaa ne
-    for (int i=0; i<15; i++){
+    for (int i=0; i<20; i++){
         dust_measure();      
-        delay(2000);
+        delay(500);
     }
     for (int i=0; i<10; i++){
-        Print(dust_values[i]);Print(" ");
+        Pr(dust_values[i]);Pr(" ");
     }
-    Println();
+    Prln();
     // lasketaan ja tulostetaan 1. keskiarvo
     int test = dust_mean();
-    Print("Pölyarvo_mean: ");Println(test);
+    Pr("Pölyarvo_mean: ");Prln(test);
+
+    digitalWrite(LED_PIN, LOW);
+    led_speed = 1;
 }
  
 void loop()  // ******************** LOOP **************************
@@ -135,74 +175,36 @@ void loop()  // ******************** LOOP **************************
     // Jonossa on siis koko ajan 10 viimeisintä mittausta
     // GPS-arvo luetaan 5 s välein
 
-    if (count%2 == 0){
+    if (count%100 == 0){   // 20 s
+        count_lora++;
+        Pr("****** Pölyarvo_mean: ");Pr(dust_mean());Pr(" - ");Prln(count_lora);
+    }
+
+    if (count%50 == 0){  // 10 s
+        Prln("GPS-mittaus");
+        if (led_speed == 1)
+            led_speed = 2;
+        else
+            led_speed = 1;
+    }
+
+    if (count%10 == 0){  // 2 s
         dust_measure(); 
-        /*
-        for (int i=0; i<10; i++){
-            Print(dust_values[i]);Print(" ");
-        }
-        Println();
-        */
     }
-    if (count%20 == 0){
-        Print("****** Pölyarvo_mean: ");Println(dust_mean());
+    if (count_lora > 6){
+        Prln("Lora lähettää...");
+        led_speed = 0;
+        digitalWrite(LED_PIN, HIGH);
+        delay(10000);
+        Prln("Lähetys ok!");
+        led_speed = 1;
+        digitalWrite(LED_PIN, LOW);
+        count_lora = 0;
     }
-        
-
 
     count++;
-    delay(1000);
+    delay(200);
 
-/*
-    // Mitataan GPS-anturin arvoa 10s välein
-    // ja lasketaan sen arvojen hajontaa
-    measure_gps();
-    // Lasketaan latitudi-koordinaattien ero metreissä
-    lat_dif = abs(lat_old - lat_new)*60*1852; // 1 kulmaminuutti = 1852
-    lat_sum += lat_dif;
-    if (lat_max < lat_dif)
-        lat_max = lat_dif;
-    // Lasketaan longitudi-koordinaattien ero metreissä
-    lon_dif = abs(lon_old - lon_new)*60*1852*cos(lat_new*PI/180); // 1 kulmaminuutti = 1852
-    lon_sum += lon_dif;
-    if (lon_max < lon_dif)
-        lon_max = lon_dif;
-    Print("Mittaus: ");Println(count);
-
-    Print("Latitudi \t");
-    Print(lat_old, 7); Print(" "); 
-    Print(lat_new, 7); Print("  ero: ");
-    Print(abs(lat_old - lat_new), 7); Print("\t");
-    Print(lat_dif, 1); Print(" m\t");
-    Print("ka: ");Print(lat_sum/count, 1);Print(" m\t");
-    Print("max: ");Print(lat_max, 1);Println(" m ");
-
-    Print("Longitudi \t");
-    Print(lon_old, 7); Print(" ");
-    Print(lon_new, 7); Print("  ero: ");
-    Print(abs(lon_old - lon_new), 7); Print("\t");
-    Print(lon_dif, 1); Print(" m\t");
-    Print("ka: ");Print(lon_sum/count, 1);Print(" m\t");
-    Print("max: ");Print(lon_max, 1);Println(" m ");
-    
-    // Hajonta metreissä
-    dist = sqrt(lat_dif*lat_dif + lon_dif*lon_dif);
-    dist_sum += dist;
-    if (dist_max < dist)
-        dist_max = dist;
-
-    Print("Hajonta: ");Print(dist, 1);Print(" m\t");
-    Print("ka: ");Print(dist_sum/count, 1);Print(" m\t");
-    Print("max: ");Print(dist_max, 1);Println(" m ");
-
-    lat_old = lat_new;
-    lon_old = lon_new;
-    count++;
-    Println();
-
-    if (count%20 == 0)
-        send_lora();
-*/ 
 }
 
 
@@ -246,20 +248,13 @@ void create_data()
 void send_lora()
 {
     bool send_ok = false;
-    Println();Println("Lähetetään Lora-viestiä...");
-    // lora.transferPacket(payload, sizeof(payload), 10);
     while (send_ok == false){
-        time_start = millis();
-        send_ok = lora.transferPacketWithConfirmed(payload, sizeof(payload), 5);
+        send_ok = lora.transferPacketWithConfirmed(payload, 48, 5);
         if (send_ok == true)
-            Println("Viesti lähetetty!");
+            Prln("Viesti lähetetty!");
         else
-            Println("Viestiä ei lähetetty!");
-        time_lora = millis() - time_start;
-        Print("Lora-lähetys (48 tavua): \t");Print(time_lora);Println(" ms");
+            Prln("Viestiä ei lähetetty!");
     }
-
-    //lora.printBuffer();
 }
 
 void measure_gps()
@@ -331,7 +326,7 @@ void dust_measure()
 
     // CRC-tarkastus puuttuu
 
-    Print(values_count+1);Print(". pölyarvo: ");Println(dust_buffer[10]);
+    Pr(values_count+1);Pr(". pölyarvo: ");Prln(dust_buffer[10]);
 
     // Tallentaan mittausarvon taulukkoon
     dust_values[values_count] = dust_buffer[10];
@@ -357,13 +352,9 @@ uint8_t dust_mean()
             max = dust_values[i];
         sum += dust_values[i];
     }
-    /*
-    Print("min:\t\t");Println(min);
-    Print("max:\t\t");Println(max);
-    Print("summa 10:\t");Println(sum);
-    sum = sum - min -max;
-    Print("summa 8:\t");Println(sum);
-    */
     sum = sum - min -max;
     return round(sum/8.0);
 }
+
+
+
