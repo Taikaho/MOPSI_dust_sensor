@@ -134,7 +134,7 @@ app.http('processMopsiBinaryAndAddWeather', {
   extraOutputs: [outQueue],
 });
 
-// --- Apufunktiot ------------------------------------------------------------------------------
+// --- Apufunktiot ---------------------------------------------------------------------------------------------------
 
 // Muodostaa 8-tavuisen Uint8Arrayn hex-jonosta. Sama kuin C-koodin unsigned char data[8] = {0};
 function payloadBytes(payload: string): Uint8Array {
