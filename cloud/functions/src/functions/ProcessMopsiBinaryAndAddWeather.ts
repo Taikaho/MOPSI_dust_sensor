@@ -9,7 +9,9 @@ const outQueue = output.storageQueue({
   connection: "AzureWebJobsStorage",    // käyttää local.settings.json / Azure App Settings
 });
 
-// Funktio, joka ottaa vastaan pyynnön, käsittelee sen ja palauttaa oikean vastauksen
+// Funktio, joka vastaanottaa Netmoren hexapayloadin, purkaa siitä Mopsi-mittaukset, 
+// hakee Open-Meteosta säätiedot ja yhdistää kaiken "enriched" dataksi, 
+// joka lopulta tallennetaan MongoDB:hen Azuren queue:n kautta.
 async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: InvocationContext) {
 
   // Luetaan HTTP pyyntö ja tallennetaan "raakatekstiksi".
@@ -30,35 +32,43 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   const devEui = msg?.DevEUI ?? "DevEui_ei_ole_tiedossa";
   const payload = msg?.payload_hex ?? "payloadia_ei_saatu";
 
-  // Puretaan ensin sijainti payloadista säähakua varten.
-  let lat: number;
-  let lon: number;
-
-  ({ lat, lon } = getLocationFromPayload(payload));
-  if (isNaN(lat) || isNaN(lon)) {
-    context.log("Virheelliset koordinaatit payload:ista");
-    return { status: 400, body: "Virheelliset koordinaatit" };
+  // Payload sisältää 6 peräkkäistä 8-tavuista mittausta (48 tavua = 96 hex-merkkiä).
+  // Pilkotaan se 6:een 16-merkkiseen osaan.
+  const SECTION_SIZE = 16;
+  const SECTION_COUNT = 6;
+  const sections: string[] = []; // taulukko johon tulee pilkotut mittaukset
+  for (let i = 0; i < SECTION_COUNT; i++) {
+    sections.push(payload.slice(i * SECTION_SIZE, i * SECTION_SIZE + SECTION_SIZE));
   }
 
+  // Päivämäärä otetaan Netmoren aikaleimasta kerran — sama kaikille yhden viestin mittauksille.
+  // Jos aikaleimaa ei ole, käytetään nykyhetkeä Date() moduulista.
+  const date = (msg?.Time ?? new Date().toISOString()).slice(0, 10); // YYYY-MM-DD
 
-  // Puretaan aika payloadista ja käytetään säähaun ajankohtana
-  const time = getTimeFromPayload(payload);
-  if (time === null) {
-    context.log("Virheellinen aika payload:ista");
-    return { status: 400, body: "Virheellinen aika payload:issa" };
+  // Ensimmäinen mittaus määrittää ajankohdan ja sijainnin säähakua varten.
+  let firstLoc: { lat: number, lon: number };
+  try {
+    firstLoc = getLocationFromPayload(sections[0]);
+  } catch {
+    context.log("Ensimmäisen mittauksen sijainnin purku epäonnistui");
+    return { status: 400, body: "Virheellinen payload" };
+  }
+  const firstTime = getTimeFromPayload(sections[0]);
+  if (firstTime === null) {
+    context.log("Ensimmäisen mittauksen ajan purku epäonnistui");
+    return { status: 400, body: "Virheellinen payload" };
   }
   // Muodostetaan aikaleima 15 minuutin tarkkuudella, joka on Open-Meteon minutely_15 vaatimuksena.
-  const [h, m] = time.split(':').map(Number);
-  const payloadHour = String(h).padStart(2, '0'); // padStart lisää tarvittaessa etunollan, jotta saadaan aina 2 numeroa
-  const roundedMin = String(Math.floor(m / 15) * 15).padStart(2, '0'); // pyöristetään alas lähimpään 15 min
-  const datePart = (msg?.Time ?? new Date().toISOString()).slice(0, 10); // YYYY-MM-DD
-  const isoMinute = `${datePart}T${payloadHour}:${roundedMin}`; // YYYY-MM-DDTHH:MM muoto
+  const [fh, fm] = firstTime.split(':').map(Number);
+  const payloadHour = String(fh).padStart(2, '0'); // padStart lisää tarvittaessa etunollan, jotta saadaan aina 2 numeroa
+  const roundedMin = String(Math.floor(fm / 15) * 15).padStart(2, '0'); // pyöristetään alas lähimpään 15 min
+  const isoMinute = `${date}T${payloadHour}:${roundedMin}`; // YYYY-MM-DDTHH:MM muoto
 
   // Muodostetaan Open-Meteo apin URL.
   const url =
     `https://api.open-meteo.com/v1/forecast` +
-    `?latitude=${lat}` +
-    `&longitude=${lon}` +
+    `?latitude=${firstLoc.lat}` +
+    `&longitude=${firstLoc.lon}` +
     `&minutely_15=temperature_2m,wind_speed_10m,precipitation` +
     `&timezone=UTC` +
     `&start_minutely_15=${isoMinute}` +
@@ -67,17 +77,15 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   // Tässä lähetetään URL-pyyntö sääpalveluun
   let weather: any;
   try {
-    // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti. 
+    // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti.
     // Tässä odotetaan vastauksen saapumista ja tallennetaan se response-muuttujaan.
-    const response = await fetch(url); 
+    const response = await fetch(url);
     if (!response.ok) {
       context.log(`Weather API virhe: ${response.status} ${response.statusText}`);
       return { status: 502, body: `Sää-API virhe: ${response.status}` };
     }
-    // responce.json palauttaa objektin, joka sisältää pyydetyt säätiedot. 
-    // Tämä on asynkroninen operaatio, joten odotetaan sen valmistumista ennen kuin tallennetaan weather-muuttujaan.
-    weather = await response.json(); 
-    
+    // responce.json palauttaa asynkronisesti objektin, joka sisältää pyydetyt säätiedot.
+    weather = await response.json();
     // Validoidaan weather-objekti
     if (!weather.minutely_15 || typeof weather.minutely_15 !== 'object') {
       context.log("Virheellinen weather-vastaus");
@@ -88,33 +96,80 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     return { status: 502, body: "Sää-palvelun yhteys epäonnistui" };
   }
 
-  // Haetaan pöly ja kosteus paylloadista
-  const dust = getDustFromPayload(payload);
-  const humidity = getHumidityFromPayload(payload);
+  // Käydään seuraavaksi jokainen mittaus läpi ja rakennetaan enriched-lista.
+  const enrichedDataList: object[] = [];
 
-  if (dust === null || humidity === null) {
-    context.log("Virhe heksa-datan purkamisessa");
-    return { status: 400, body: "Virheellinen pöly tai kosteus" };
+  for (let i = 0; i < sections.length; i++) {
+    const section = sections[i];
+
+    // Puretaan ensin sijainti payloadista säähakua varten.
+    let lat: number;
+    let lon: number;
+    try {
+      ({ lat, lon } = getLocationFromPayload(section));
+    } catch {
+      context.log(`Mittauksen ${i}: sijainnin purku epäonnistui, ohitetaan`);
+      continue;
+    }
+
+    // Puretaan aika payloadista
+    let time: string;
+    try {
+      const result = getTimeFromPayload(section);
+      if (result === null) throw new Error("null");
+      time = result;
+    } catch {
+      context.log(`Mittauksen ${i}: ajan purku epäonnistui, ohitetaan`);
+      continue;
+    }
+
+    // Haetaan pöly payloadista
+    let dust: number;
+    try {
+      const d = getDustFromPayload(section);
+      if (d === null) throw new Error("null");
+      dust = d;
+    } catch {
+      context.log(`Mittauksen ${i}: pölyn purku epäonnistui, ohitetaan`);
+      continue;
+    }
+
+    // Haetaan kosteus payloadista
+    let humidity: number;
+    try {
+      const h = getHumidityFromPayload(section);
+      if (h === null) throw new Error("null");
+      humidity = h;
+    } catch {
+      context.log(`Mittauksen ${i}: kosteuden purku epäonnistui, ohitetaan`);
+      continue;
+    }
+
+    // Rakennetaan "enriched" payload, joka sisältää Mopsi-datan lisäksi säätiedot.
+    // Tämä on se muoto, joka lopulta tallennetaan MongoDB:hen Azuren queue:n kautta.
+    enrichedDataList.push({
+      mopsi: PROJECT_ID,
+      device: devEui,
+      ts: time,
+      lat: Number(lat.toFixed(5)),
+      lon: Number(lon.toFixed(5)),
+      dust,
+      humidity,
+      temperature: weather.minutely_15.temperature_2m[0],
+      wind_speed: weather.minutely_15.wind_speed_10m[0],
+      rain: weather.minutely_15.precipitation[0] ?? null
+    });
   }
-  
-  // Rakennetaan "enriched" payload, joka sisältää Mopsi-datan lisäksi säätiedot. 
-  // Tämä on se muoto, joka lopulta tallennetaan MongoDB:hen Azuren queue:n kautta.
-  const enriched = {
-    mopsi: PROJECT_ID,
-    device: devEui,
-    ts: time,
-    lat: Number(lat.toFixed(5)),
-    lon: Number(lon.toFixed(5)),
-    dust,
-    humidity,
-    temperature: weather.minutely_15.temperature_2m[0],
-    wind_speed: weather.minutely_15.wind_speed_10m[0],
-    rain: weather.minutely_15.precipitation[0] ?? null
-  };
 
-  // Työnnetään data Azuren queue härveliin
+  if (enrichedDataList.length === 0) {
+    context.log("Yhtään mittausta ei voitu purkaa");
+    return { status: 400, body: "Yhtään mittausta ei voitu purkaa" };
+  }
+
+  // Työnnetään kaikki mittaukset Azuren queue härveliin
+  // .map(e => JSON.stringify(e)) muuttaa jokaisen objektin JSON muotoon.
   try {
-    context.extraOutputs.set(outQueue, [JSON.stringify(enriched)]);
+    context.extraOutputs.set(outQueue, enrichedDataList.map(e => JSON.stringify(e)));
   } catch (error) {
     context.log("Queue-toiminto epäonnistui", error);
     return { status: 500, body: "Datan tallentaminen epäonnistui" };
@@ -122,7 +177,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
 
   return {
     status: 200,
-    jsonBody: enriched
+    jsonBody: enrichedDataList
   };
 }
 
