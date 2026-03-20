@@ -3,23 +3,26 @@
 
 Lopullinen sensoriohjelma
 
+Terminologiaa
+pölyarvo = yksittäinen pölyanturilta saatu lukuarvo
+pölymittaus = 10 pölyarvon keskiarvo, joka lähetetään Grafanaan
+
 */
 
 // ASETUKSET
-bool gps_on = false;
-bool lora_on = false;
 // Koodissa on käytetty omaa "funktiota" Pr() selkeyden vuoksi.
 // Tällä siis korvataan SerialUSB.print() -komennot. 
 #define Pr SerialUSB.print
 #define Prln SerialUSB.println
 #define LED_PIN 13
+#define DHT_PIN 5
 
 #define TIMER_INTERRUPT_DEBUG         0
 #define _TIMERINTERRUPT_LOGLEVEL_     0
 #define USING_TIMER_TCC             true     
 #define TIMER_INTERVAL           200
 
-#define ROUND_TIME  200 // 200 ms
+#define GPS_DISTANCE    100
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -28,57 +31,64 @@ bool lora_on = false;
 #include <TinyGPS++.h>
 #include "SAMDTimerInterrupt.h"
 
-
-
-
 // GLOBAALIT MUUTTUJAT JA FUNKTIOT
 // YLEISET
-// sekuntilaskuri mittauskierroksille
+// Testauksen muuttujat
+bool gps_on = false;
+bool lora_on = false;
+
+// laskurit mittauskierroksille
 uint16_t count = 1;
 uint16_t count_lora = 0;
+
+// LORAn lähetyspuskuri 
+unsigned char payload[48] = {0};
+// Payloadiin tallennettujen pölymittausten määrä (0...6)
+uint8_t payload_count = 0;
+// Lisää mittaustiedon payload-puskuriin
+void payload_add();
+// Tyhjentää payload-puskurin
+void payload_clear();
 
 // HONEYWELL-pölyanturi
 // Pölyanturin käynnistys- ja sammutusfunktiot
 void dust_start();
 void dust_stop();
-// Pölyarvon mittausfunktio: lukee PM10-arvon ja ... 
+// Pölyarvon mittausfunktio: lukee PM10-arvon ja 
+//  tallentaa sen taulukkooon dust_values[10]: 
 void dust_measure();
-// ... tallentaa sen taulukkooon: 
 uint8_t dust_values[10];
-// Palauttaa dust_values[10]-taulukon keskiarvon
+// Palauttaa dust_values[10]-taulukon keskiarvon;
 uint8_t dust_mean();
+// CRC-tarkistus, että pölyanturilta luettu arvo on 
+//  siirtynyt oikein I2C-väylällä. 
+unsigned char Calc_CRC8(unsigned char *data, unsigned char Num);
 
-
-// DHT22-lämpö/kosteusanturin olio ja muuttujat
-// Kytketty pinniin 5
-DHT dht22(5, DHT22);
-float humidity = 0;
-// float temperature = 0;
-
-// GPS-olio ja tallennusmuuttujat
+// GPS
+// GPS-olio ja aika- ja paikkatiedon tallennusmuuttujat
 TinyGPSPlus gps; 
 float lat_old = 0, lat_new = 0;
 float lon_old = 0, lon_new = 0;
 uint8_t hours = 0, minutes = 0, seconds = 0;
+// Mittaa edellisen ja nykyisen sijainnin välisen matkan
+bool if_distance();
 
-// GPS:n hajonnan apumuuttujat
-float lat_dif = 0, lon_dif = 0;
-float lat_sum = 0, lon_sum = 0;
-float lat_max = 0, lon_max = 0;
-float dist = 0, dist_sum = 0, dist_max = 0;
-// LORAn lähetyspuskuri ja lähetyksen ajastimet
-unsigned char payload[48] = {0xFF};
+
+
+
 // AJAN MITTAUKSEN muuttujat
 unsigned long time_start = 0, time_dust = 0, time_gps = 0;
 unsigned long time_lora = 0, time_moist = 0, time_payload = 0;
 
+// DHT22-lämpö/kosteusanturin olio
+DHT dht22(DHT_PIN, DHT22);
+
+
+
 //FUNKTIOIDEN ESITTELYT
-// DHT22 - Mittaa lämpötilan ja kosteuden 
-void moist_measure();
 // GPS-datan mittausfunktio
 void measure_gps();
-// LoraWanin datapaketin muodostaminen
-void create_data();
+
 // LoraWAN-lähetys
 void send_lora();
 // Ledin vilkunta
@@ -108,11 +118,11 @@ void led_timer(){
 
 void setup()
 {    
+    // SETUP
+    // Ledin asetukset ja aikakeskeytyksen määritys
     pinMode(LED_PIN, OUTPUT);
-    digitalWrite(LED_PIN, HIGH);
-
     ITimer.attachInterruptInterval_MS(TIMER_INTERVAL, led_timer);
-
+    
     // Alustetaan dataväylät
     SerialUSB.begin(9600);      
     Serial2.begin(9600);  
@@ -127,71 +137,108 @@ void setup()
     lora.setKey("0", "0", "0"); 
     while(!lora.setOTAAJoin(JOIN));
 */    
+
+    // INITIALISOINTI
+    Prln("Initialisointi");
+    // Käynnistetaan 100% led initialisoinnin ajaksi
+    digitalWrite(LED_PIN, HIGH);
     // Käynnistetään pölyanturi measurement moodiin
-    // Usean käynnistys alussa auttaa asettamaan mittausarvot oikealle tasolle
+    // Usea "buuttaus" alussa auttaa asettamaan pölyarvot oikealle tasolle
     Pr("Pölyanturi odottaa ..");
     for (int i=0; i<3; i++){
         dust_start();
-        Pr(".");
-        delay(1000);
+        Pr(".");delay(1000);
         dust_stop();
-        Pr(".");
-        delay(1000);
+        Pr(".");delay(1000);
     }
     dust_start();
-    Prln(" OK!");
-/*
+    Prln("Dust OK!");
+
     // Odotetaan GPS-yhteyttä
     Pr("GPS odottaa ..");
-    while (lat_new == 0){
-        measure_gps();
-        Pr(".");
-        delay(5000);
-    }
+    delay(2000);
+    
+    if (gps_on){
+        while (lat_new == 0){
+            measure_gps();
+            Pr("."); delay(5000);
+        }
+        // Tallennetaan aloituspaikka
+        lat_old = lat_new;
+        lon_old = lon_new;
+    } 
     Prln("GPS OK!");
     delay(1000);
-*/
-    // Mittaa 10. ensimmäistä pölyarvoa ja tulostaa ne
-    for (int i=0; i<20; i++){
-        dust_measure();      
-        delay(500);
-    }
+
+    // 1. Pölymittaus
+    // Mitataan 10. ensimmäistä pölyarvoa ja tulostetaan ne - debuggausta
     for (int i=0; i<10; i++){
-        Pr(dust_values[i]);Pr(" ");
+        dust_measure();      
+        delay(1000);
+    }
+
+    // Lasketaan ja tulostetaan 1. pölymittaus
+    // Tulostetaan pölynmittaus
+    Pr("\t");Pr("pölynmittaus: pölyarvojen keskiarvo: ");Prln(dust_mean());
+
+    payload_add();
+    Pr("\t");Pr(payload_count);Pr(". payload: ");
+    for (int i=0; i<(payload_count*8); i++){
+        Pr(payload[i], HEX);Pr("");
     }
     Prln();
-    // lasketaan ja tulostetaan 1. keskiarvo
-    int test = dust_mean();
-    Pr("Pölyarvo_mean: ");Prln(test);
-
+ 
+    // Initialisointi valmis
+    // Sammutetaan 100% led siirrytään hitaaseen vilkuntaan
     digitalWrite(LED_PIN, LOW);
     led_speed = 1;
 }
+
  
 void loop()  // ******************** LOOP **************************
 {
-    // Loop kestää noin 1 sekunnin. 
-    // Pölyarvo luetaan 2 s välein ja tallennetaan 10-paikkaiseen jonoon.
-    // Jonossa on siis koko ajan 10 viimeisintä mittausta
-    // GPS-arvo luetaan 5 s välein
+    /* Ohjelman toimintalogiikka: 
+     * Kun LED palaa yhtenäisesti alussa, sensori initialisoi itseään ja odottaa 
+     *  GPS-sijaintitietoa. Kun tämä on valmis, LED vilkkuu hitaasti merkiksi siitä, 
+     *  että laite on toimintavalmis ja mittaa pölyn määrää. 
+     * Pölyarvo luetaan 2 s välein ja tallennetaan 10-paikkaiseen vektoriin,
+     *  jossa on siis koko ajan 10 viimeisintä mittausta.
+     * GPS-arvo luetaan myös 2s välein, mutta se triggeröi pölymittauksen 
+     *  keskiarvon laskennan ja muun datan tallennuksen matkan perusteella.
+     *  Kun GPS triggeröi:
+     *  - vilkkuu led nopeasti 10 sekuntia
+     *  - lasketaan 10 viimeisimman pölyarvon keskiarvo
+     *  - tallennetaan mittausaika ja -paikka
+     *  - luetaan kosteusarvo
+     *  - muodostetaan em. tiedoista 8 tavun mittainen datapaketti
+     * Kun on mitattu yhteensä 6 datapaketti, ne lähetetään Lora-radiolla Netmoreen
+     *  ja homma alkaa alusta. 
+     *  Lähetyksen ajan LED palaa yhtenäisesti, eikä laite mittaa mitään.  
+    */
 
-    if (count%100 == 0){   // 20 s
-        count_lora++;
-        Pr("****** Pölyarvo_mean: ");Pr(dust_mean());Pr(" - ");Prln(count_lora);
-    }
-
-    if (count%50 == 0){  // 10 s
-        Prln("GPS-mittaus");
-        if (led_speed == 1)
-            led_speed = 2;
-        else
-            led_speed = 1;
-    }
-
-    if (count%10 == 0){  // 2 s
+    // 2s luuppi
+    if (count%10 == 0){
+        // Luetaan uusi pölyarvo - tulostus funktiossa
         dust_measure(); 
+        // GPS-mittaus
+        measure_gps();
+        // Tarkistaa etäisyyden ja tarvitatessa luo uuden pölymittauksen
+        if(if_distance() && count%100 == 0){
+            // Tulostetaan pölynmittaus
+            Pr("\t");Pr("pölynmittaus: pölyarvojen keskiarvo: ");Prln(dust_mean());
+            // Lasketaan ja tulostetaan pölymittaus
+            payload_add();
+            Pr("\t");Pr(payload_count);Pr(". payload: ");
+            for (int i=0; i<(payload_count*8); i++){
+                Pr(payload[i], HEX);Pr("");
+            }
+            Prln();
+        }
+
+
     }
-    if (count_lora > 6){
+
+    if (payload_count == 6){
         Prln("Lora lähettää...");
         led_speed = 0;
         digitalWrite(LED_PIN, HIGH);
@@ -199,17 +246,18 @@ void loop()  // ******************** LOOP **************************
         Prln("Lähetys ok!");
         led_speed = 1;
         digitalWrite(LED_PIN, LOW);
-        count_lora = 0;
+        payload_clear();
     }
 
     count++;
-    delay(200);
+    delay(100);
 
 }
 
 
-void create_data()
+void payload_add()
 {
+    // Luodaan lähetysarvot
     // Muunnetaan latitude kokonaisluvuksi
     // neljä desimaalia ja vähennetään offset 590000
     uint32_t lat = round(lat_new*10000) - 590000; 
@@ -219,29 +267,39 @@ void create_data()
     // Lasketaan aika sekunteina, joka jaetaan kahdella
     uint32_t time = (hours*3600 + minutes*60 + seconds)/2;
     // Haetaan PM10 mittausarvo 0...255
-    uint32_t dust = 10; //dust_buffer[10]; 
+    uint32_t dust = dust_mean();
     // Muunnetaan kosteus kokonaisluvuksi, joka jaetaan kahdella
-    uint32_t moist = round(humidity)/2;
+    uint32_t moist = round(dht22.readHumidity())/2;
 
-    // Sijoitetaan ed. kokonaisluvut "payload"-taulukkooon
-    // LoraWan-siirto hyväksyy vain unsigned char -tyypin. 
+    // Pakataan kokonaisluvut payload[48]-taulukkooon
+    // siirtää tallennukseen oikeaan aloitustavuun
+    uint8_t step = payload_count*8;
     // latitudi
-	payload[0] = lat >> 9;
-	payload[1] = lat >> 1;
-	payload[2] = lat << 7;																	
+	payload[step + 0] = lat >> 9;
+	payload[step + 1] = lat >> 1;
+	payload[step + 2] = lat << 7;																	
 	// Longitudi
-	payload[2] = payload[2] | lon >> 10;						
-	payload[3] = lon >> 2;						
-	payload[4] = lon << 6;										
+	payload[step + 2] = payload[step + 2] | lon >> 10;						
+	payload[step + 3] = lon >> 2;						
+	payload[step + 4] = lon << 6;										
 	// Aika
-	payload[4] = payload[4] | time >> 10;
-	payload[5] = time >> 2;
-	payload[6] = time << 6;											
+	payload[step + 4] = payload[step + 4] | time >> 10;
+	payload[step + 5] = time >> 2;
+	payload[step + 6] = time << 6;											
 	// Pöly
-	payload[6] = payload[6] | dust >> 2;
-	payload[7] = payload[7] | dust << 6;
+	payload[step + 6] = payload[step + 6] | dust >> 2;
+	payload[step + 7] = payload[step + 7] | dust << 6;
 	// Kosteus
-	payload[7] = payload[7] | moist >> 0;
+	payload[step + 7] = payload[step + 7] | moist >> 0;
+    payload_count++;
+}
+
+void payload_clear()
+{
+    // Funktio nollaa payload-lähetyspuskurin
+    for (int i=0;i<48;i++)
+        payload[i] = 0;
+    payload_count = 0;
 }
 
 
@@ -277,12 +335,28 @@ void measure_gps()
     }
 }
 
-void moist_measure() 
+bool if_distance()
 {
-    // Funktio mittaa kosteuden DHT22-anturilta
-    humidity = dht22.readHumidity();
-    //temperature = dht22.readTemperature();
+    // Funktio mittaa onko laite liikkunut riittävästi
+    // Lasketaan matkaerot metreissä
+
+    if (gps_on){
+        int lat_dif = abs(lat_old - lat_new)*60*1852;
+        int lon_dif = abs(lon_old - lon_new)*60*1852*cos(lat_new*PI/180);
+        // Lasketaan ylittyykö vaadittava etäisyyden muutos
+        int dist = sqrt(lat_dif*lat_dif + lon_dif*lon_dif);
+        Prln(dist); 
+        if (dist < 2) //GPS_DISTANCE
+            return false;
+        else
+            return true;
+    } else {
+        return true;
+    }
+
+
 }
+
 
 void dust_start()
 {
@@ -305,50 +379,60 @@ void dust_stop()
 
 void dust_measure()
 {
-    // Funktio lukee PM10 mittausarvon Honeywell-anturilta ja tallentaa 
-    // sen taulukkoon dust_values[10] luuppimaisesti paikkoihin 0...9
+    // Funktio lukee PM10-mittausarvon Honeywell-anturilta ja tallentaa 
+    //  sen taulukkoon dust_values[10]. Tallennus tapahtuu jatkuvana 
+    //  luuppina 0,1,...9,0,1,..., jolloin taulukossa on koko ajan 10 
+    //  viimeisintä mittausarvoa.
+    // PM10-arvo saadaan anturilta kahtena 8-bittisenä lukuarvona seuraavasti: 
+    //  PM10 = dust_buffer[9] * 256 + dust_buffer[10]
+    // Jos dust_buffer[9] > 0, eli mittausarvo on yli 255, tallennetaan 255, 
+    //  eli funktio lukee vain arvoja 0...255. 
 
     // Mittauskierrosten laskin
     static uint8_t values_count = 0;
     // Pölysensorin arvojen luentataulukko 
     uint8_t dust_buffer[12] = {0};
 
-    // I2C mittauksen aloituskomento
-    Wire.beginTransmission(0x08);
-    Wire.write(0x03); Wire.write(0x00);
-    Wire.endTransmission();
-    // Noudetaan mittausarvot anturilta
-    Wire.requestFrom(0x08, 12);
-    // Luetaan anturin tavut 0...11 dust_bufferiin
-    for (uint8_t i=0;i<12;i++){
-        dust_buffer[i] = Wire.read();
-    }
+    // Haetaan mittausarvo pölyanturilta ja tarkastetaan sen CRC
+    do {
+        // I2C-luennan aloituskomento
+        Wire.beginTransmission(0x08);
+        Wire.write(0x03); Wire.write(0x00);
+        Wire.endTransmission();
+        // Noudetaan mittausarvot anturilta, 12 tavua
+        Wire.requestFrom(0x08, 12);
+        // Tallennetaan anturin tavut bufferiin
+        for (uint8_t i=0;i<12;i++){
+            dust_buffer[i] = Wire.read();
+        }
+    } while(Calc_CRC8(&dust_buffer[9], 2) != dust_buffer[11]);
 
-    // CRC-tarkastus puuttuu
-
+    // Debuggaustulostus - poistetaan
     Pr(values_count+1);Pr(". pölyarvo: ");Prln(dust_buffer[10]);
 
-    // Tallentaan mittausarvon taulukkoon
-    dust_values[values_count] = dust_buffer[10];
-    // Luuppi, jolla mittausarvoja tallennetaan uusituvasti paikkoihin 0...9
+    // Tallentaa mittausarvon taulukkoon
+    if (dust_buffer[9] > 0)
+        dust_values[values_count] = 255;
+    else
+        dust_values[values_count] = dust_buffer[10];
+    // Luuppi, jolla mittausarvoja tallennetaan uusiutuvasti paikkoihin 0...9
     if (values_count < 9)
         values_count++;
     else
         values_count = 0;
 }
 
-
 uint8_t dust_mean()
 {
-    // Funktio laskee mittauskeskiarvon dust_values[10]-taulukosta
-    // Arvoista poistetaan pienin ja suurin lasketaan 8:n keskiarvo
+    // Funktio palauttaa mittauskeskiarvon dust_values[10]-taulukosta
+    // Arvoista poistetaan pienin ja suurin, ja lasketaan lopun 8:n keskiarvo.
     uint8_t min = 255, max = 0;
     uint16_t sum = 0;
 
     for (int i=0; i<10; i++){
-        if (dust_values[i]<min)
+        if (dust_values[i] < min)
             min = dust_values[i];
-        if (dust_values[i]>max)
+        if (dust_values[i] > max)
             max = dust_values[i];
         sum += dust_values[i];
     }
@@ -356,5 +440,20 @@ uint8_t dust_mean()
     return round(sum/8.0);
 }
 
-
+unsigned char Calc_CRC8(unsigned char *data, unsigned char Num) 
+{
+    // Honeywell-pölyanturin datasiirron tarkistus
+    // Kopioitu Honeywell-pölyanturin datasheetistä
+    unsigned char bit,byte,crc=0xFF;
+    for(byte=0; byte<Num; byte++){
+        crc^=(data[byte]);
+        for(bit=8;bit>0;--bit){
+            if(crc&0x80)
+                crc=(crc<<1)^0x31;
+            else
+                crc=(crc<<1);
+        }
+    }
+    return crc;
+}
 
