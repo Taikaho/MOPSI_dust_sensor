@@ -4,7 +4,9 @@ import { app, HttpRequest, output, InvocationContext } from "@azure/functions";
 const PROJECT_ID = 1
 // Tallennetaan data listaan, josta voidaan tarkistaa, että netmoresta tulleet mittaukset eivät tule moneen kertaan
 const payloadList: any[] = [];
-const MAX_PAYLOAD_LIST_SIZE = 1000; // raja, jonka jälkeen vanhimmat merkinnät ajetaan pois
+//const MAX_PAYLOAD_LIST_SIZE = 1000; // raja, jonka jälkeen vanhimmat merkinnät ajetaan pois
+// Tyhjennetään lista 5 minuutin välein, jotta muisti ei kasva rajattomasti
+setInterval(() => { payloadList.length = 0; }, 5 * 60 * 1000);
 
 // Queue-output binding
 const outQueue = output.storageQueue({
@@ -46,9 +48,9 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
 
 
   payloadList.push({ devEui, payload }); // <-- Lisätään uusi payload listaan objektina
-    if (payloadList.length > MAX_PAYLOAD_LIST_SIZE) {                
-    payloadList.shift(); // Poistaa vanhimman alkion listanalusta                                                      
-  }   
+  //  if (payloadList.length > MAX_PAYLOAD_LIST_SIZE) {                
+  //  payloadList.shift(); // Poistaa vanhimman alkion listanalusta                                                      
+  //}   
 
   // Payload sisältää 6 peräkkäistä 8-tavuista mittausta (48 tavua = 96 hex-merkkiä).
   // Pilkotaan se 6:een 16-merkkiseen osaan.
@@ -120,7 +122,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   for (let i = 0; i < sections.length; i++) {
     const section = sections[i];
 
-    // Puretaan ensin sijainti payloadista säähakua varten.
+    // Puretaan ensin sijainti payloadista.
     let lat: number;
     let lon: number;
     try {
@@ -130,12 +132,18 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       continue;
     }
 
-    // Puretaan aika payloadista
+    // Puretaan aika payloadista ja muutetaan Unix-ajaksi
+    let unixTime: number;
     let time: string;
     try {
       const result = getTimeFromPayload(section);
       if (result === null) throw new Error("null");
-      time = result;
+      // Päivämäärä + aika yhdistetään ISO-muotoon ja muunnetaan Unix-ajaksi sekunteina.
+      unixTime = Math.floor(new Date(`${date}T${result}Z`).getTime() / 1000); //<-- Z-kirjain tarkoittaa UTC-aikaa. getTime() palauttaa millisekunteina, joten siksi jako 1000:lla
+      // Muodostetaan luettava aikaleima muodossa DD-MM-YYYY HH:MM
+      const [yyyy, mm, dd] = date.split('-');
+      const [h, min] = result.split(':');
+      time = `${dd}-${mm}-${yyyy} ${String(h).padStart(2, '0')}:${min}`;
     } catch {
       context.log(`Mittauksen ${i}: ajan purku epäonnistui, ohitetaan`);
       continue;
@@ -168,7 +176,8 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     enrichedDataList.push({
       mopsi: PROJECT_ID,
       device: devEui,
-      ts: time,
+      time,
+      unixTs: unixTime,
       lat: Number(lat.toFixed(5)),
       lon: Number(lon.toFixed(5)),
       dust,
@@ -234,6 +243,7 @@ function getLocationFromPayload(payload: string): { lat: number, lon: number } {
     const lat = (lat2 + 590000) / 10000;
     const lon = (lon2 + 190000) / 10000;
     if (isNaN(lat) || isNaN(lon)) throw new Error("Virheelliset koordinaatit");
+    if (lat2 === 0) throw new Error("Latitudi on nolla (tyhjä mittaus), ohitetaan");
     return { lat, lon };
   } catch (error) {
     throw new Error(`Sijainnin purkaminen epäonnistui: ${error}`);
@@ -249,7 +259,7 @@ function getTimeFromPayload(payload: string): string | null {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
     const s = seconds % 60;
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   } catch (error) {
     return null;
   }
