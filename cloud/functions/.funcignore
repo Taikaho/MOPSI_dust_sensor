@@ -1,5 +1,6 @@
 *.js.map
 *.ts
+*_test.js
 .git*
 .vscode
 __azurite_db*__.json
