@@ -23,7 +23,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     parsed = JSON.parse(rawBody);
   } catch (e) {
     context.log("Body is not valid JSON");
-    return { status: 400, body: "Invalid JSON" }; // Palautetaan heti, jotta curl/Netmore ei jää jumiin
+    return { status: 200, body: "Invalid JSON" }; // 200 jotta Netmore ei lähetä uudelleen
   }
 
   // Netmore lähettää objektin { DevEUI_uplink: { DevEUI: string, payload_hex: string } }
