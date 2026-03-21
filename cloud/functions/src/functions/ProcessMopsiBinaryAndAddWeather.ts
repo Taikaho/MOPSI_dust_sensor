@@ -2,6 +2,9 @@ import { app, HttpRequest, output, InvocationContext } from "@azure/functions";
 
 // MongoDB:n vaatimaa otsikkoa varten
 const PROJECT_ID = 1
+// Tallennetaan data listaan, josta voidaan tarkistaa, että netmoresta tulleet mittaukset eivät tule moneen kertaan
+const payloadList: any[] = [];
+const MAX_PAYLOAD_LIST_SIZE = 1000; // raja, jonka jälkeen vanhimmat merkinnät ajetaan pois
 
 // Queue-output binding
 const outQueue = output.storageQueue({
@@ -22,8 +25,8 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   try {
     parsed = JSON.parse(rawBody);
   } catch (e) {
-    context.log("Body is not valid JSON");
-    return { status: 200, body: "Invalid JSON" }; // 200 jotta Netmore ei lähetä uudelleen
+    context.log("JSON-parsing epäonnistui", e);
+    return { status: 400, body: "JSON-parsing epäonnistui" }; 
   }
 
   // Netmore lähettää objektin { DevEUI_uplink: { DevEUI: string, payload_hex: string } }
@@ -31,6 +34,21 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   const msg = parsed.DevEUI_uplink;
   const devEui = msg?.DevEUI ?? "DevEui_ei_ole_tiedossa";
   const payload = msg?.payload_hex ?? "payloadia_ei_saatu";
+
+  // Tehdään tarkistus, onko sama payload tullut jo aiemmin. Tämä auttaa estämään päällekkäiset mittaukset, jos Netmore lähettää uudestaan.
+  context.log(`Tarkistetaan payload: DevEUI=${devEui}, payload=${payload}`);
+  // Javascriptin näkemys for-loopista.
+  // .some() käy listan läpi ja palauttaa true, jos löytyy vastaavuus. (item) => on nuolifunktio, joka ohjaa alkion vertailuun.
+  if (payloadList.some((item) => item.devEui === devEui && item.payload === payload)) { 
+    context.log("Payload on jo käsitelty");
+    return { status: 200, body: "Payload on jo käsitelty" };
+  }
+
+
+  payloadList.push({ devEui, payload }); // <-- Lisätään uusi payload listaan objektina
+    if (payloadList.length > MAX_PAYLOAD_LIST_SIZE) {                
+    payloadList.shift(); // Poistaa vanhimman alkion listanalusta                                                      
+  }   
 
   // Payload sisältää 6 peräkkäistä 8-tavuista mittausta (48 tavua = 96 hex-merkkiä).
   // Pilkotaan se 6:een 16-merkkiseen osaan.
