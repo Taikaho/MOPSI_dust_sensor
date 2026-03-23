@@ -48,7 +48,8 @@ export async function getMeasurements(
       c.dust,
       c.wind_speed,
       c.rain,
-      c._ts
+      c.unixTs,
+      c.time
     FROM c
     WHERE c.device = @device
   `;
@@ -59,16 +60,16 @@ export async function getMeasurements(
 
   // Aikarajaus jos from/to on annettu
   if (fromSec !== undefined) {
-    query += ` AND c._ts >= @from`;
+    query += ` AND c.unixTs >= @from`;
     parameters.push({ name: "@from", value: fromSec });
   }
 
   if (toSec !== undefined) {
-    query += ` AND c._ts <= @to`;
+    query += ` AND c.unixTs <= @to`;
     parameters.push({ name: "@to", value: toSec });
   }
 
-  query += ` ORDER BY c._ts DESC`;
+  query += ` ORDER BY c.unixTs DESC`;
   querySpec = { query, parameters };
 
 }  else if (mode === "Aika" && device) {
@@ -78,13 +79,13 @@ export async function getMeasurements(
       c.device,
       c.lat,
       c.lon,
-      c.ts,
+      c.unixTs,
       c.temperature,
       c.humidity,
       c.dust,
       c.wind_speed,
       c.rain,
-      c._ts
+      c.time
     FROM c
     WHERE 1=1
   `;
@@ -92,17 +93,17 @@ export async function getMeasurements(
   const parameters: { name: string; value: any }[] = [];
 
   if (fromSec !== undefined) {
-    query += ` AND c._ts >= @from`;
+    query += ` AND c.unixTs >= @from`;
     parameters.push({ name: "@from", value: fromSec });
   }
 
   if (toSec !== undefined) {
-    query += ` AND c._ts <= @to`;
+    query += ` AND c.unixTs <= @to`;
     parameters.push({ name: "@to", value: toSec });
   }
 
  // Järjestetään aikaleiman mukaan laskevasti, jotta uusin data tulee ensin
-  query += ` ORDER BY c._ts DESC`;
+  query += ` ORDER BY c.unixTs DESC`;
   querySpec = { query, parameters };
 
 } else {
