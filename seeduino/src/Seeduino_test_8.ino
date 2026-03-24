@@ -1,5 +1,5 @@
 /*
-13.2.2026 MK - pävitetty 3.3.
+12.3.2026 MK - päivitetty 24.3.
 
 Testikoodi koko laitteistolle. Koodin vaatii toimiakseen kaikki laitteet. 
 
@@ -29,17 +29,17 @@ Näitä on 3kpl, riveillä: 108, 279 ja 281.
 */
 
 // ASETUKSET - MUUTA TARVITTAESSA
-#define APPKEY 8CF957200007DC018CF957200007DC01
+//#define APPKEY 8CF957200007DC018CF957200007DC01
 // Aseta käytön mukaan: GPS ei toimi juurikaan sisätiloissa. 
-bool gps_yhteys_toimii = false;
-bool lora_radio_lahettaa = false;
+bool gps_yhteys_toimii = true;
+bool lora_radio_lahettaa = true;
 int loran_lahtysvali = 60;
 
 
 #include <Arduino.h>
 #include <Wire.h>
 #include <DHT.h>
-#include "LoRaWan.h"
+#include <LoRaWan.h>
 #include <TinyGPS++.h>
 
 // Koodissa on käytetty omaa "funktiota" Print() selkeyden vuoksi.
@@ -53,8 +53,6 @@ int loran_lahtysvali = 60;
 //GLOBAALIT MUUTTUJAT
 // laskuri mittauskierroksille
 uint8_t count = 1;
-// Loralla lähetettävä datapaketti
-String loradata;
 //Pölyanturin I2C-osoite: 0x08
 uint8_t comm_addr = 8; 
 // pölyanturilta luettujen tavujen lkm
@@ -113,7 +111,7 @@ void setup()
         // Alustetaan Lora-radio
         lora.init();
         lora.setDeviceReset();
-        lora.setKey("0", "0", "APPKEY"); 
+        lora.setKey("0", "0", "0"); 
         while(!lora.setOTAAJoin(JOIN));
     }
 
@@ -155,7 +153,7 @@ void loop()
             serial_print();
         }
     } else {
-        serial_print();
+        //serial_print();
     }
 
     if (lora_radio_lahettaa == true){
@@ -277,8 +275,14 @@ void serial_print()
 void send_lora()
 {
     Println();Println("Lähetetään Lora-viestiä!");
-    lora.transferPacket(payload, sizeof(payload), 10);
-    Println("Viesti lähetetty!");Println(); 
+    bool send_ok = false;
+    while (send_ok == false){
+        send_ok = lora.transferPacketWithConfirmed(payload, 8, 5);
+        if (send_ok == true)
+            Println("Viesti lähetetty!");
+        else
+            Println("Viestiä ei lähetetty!");
+    }
 }
 
 void measure_gps()
