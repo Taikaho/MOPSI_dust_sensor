@@ -47,11 +47,6 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   }
 
 
-  payloadList.push({ devEui, payload }); // <-- Lisätään uusi payload listaan objektina
-  //  if (payloadList.length > MAX_PAYLOAD_LIST_SIZE) {                
-  //  payloadList.shift(); // Poistaa vanhimman alkion listanalusta                                                      
-  //}   
-
   // Payload sisältää 6 peräkkäistä 8-tavuista mittausta (48 tavua = 96 hex-merkkiä).
   // Pilkotaan se 6:een 16-merkkiseen osaan.
   const SECTION_SIZE = 16;
@@ -201,6 +196,11 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     context.log("Queue-toiminto epäonnistui", error);
     return { status: 500, body: "Datan tallentaminen epäonnistui" };
   }
+
+  payloadList.push({ devEui, payload }); // <-- Lisätään uusi payload listaan objektina
+  //  if (payloadList.length > MAX_PAYLOAD_LIST_SIZE) {                
+  //  payloadList.shift(); // Poistaa vanhimman alkion listanalusta                                                      
+  //}   
 
   return {
     status: 200,
