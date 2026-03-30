@@ -178,8 +178,9 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       dust,
       humidity,
       temperature: weather.minutely_15.temperature_2m[0],
-      wind_speed: weather.minutely_15.wind_speed_10m[0],
-      rain: weather.minutely_15.precipitation[0] ?? null
+      wind_speed: Math.round((weather.minutely_15.wind_speed_10m[0] / 3.6) * 10) / 10,
+      rain: weather.minutely_15.precipitation[0] ?? null,
+      color: humidity > 90 ? 999 : dust,
     });
   }
 
