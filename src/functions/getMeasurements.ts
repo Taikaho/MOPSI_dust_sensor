@@ -78,7 +78,7 @@ export async function getMeasurements(
   let query = `
     SELECT TOP 500
       c.device,
-      c.lat,P
+      c.lat,
       c.lon,
       c.unixTs,
       c.temperature,
@@ -87,6 +87,7 @@ export async function getMeasurements(
       c.wind_speed,
       c.rain,
       c.time,
+      c.color,
       c._ts
     FROM c
     WHERE 1=1
