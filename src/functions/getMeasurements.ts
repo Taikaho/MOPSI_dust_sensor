@@ -49,7 +49,8 @@ export async function getMeasurements(
       c.wind_speed,
       c.rain,
       c.unixTs,
-      c.time
+      c.time,
+      c._ts
     FROM c
     WHERE c.device = @device
   `;
@@ -77,7 +78,7 @@ export async function getMeasurements(
   let query = `
     SELECT TOP 500
       c.device,
-      c.lat,
+      c.lat,P
       c.lon,
       c.unixTs,
       c.temperature,
@@ -85,7 +86,8 @@ export async function getMeasurements(
       c.dust,
       c.wind_speed,
       c.rain,
-      c.time
+      c.time,
+      c._ts
     FROM c
     WHERE 1=1
   `;
