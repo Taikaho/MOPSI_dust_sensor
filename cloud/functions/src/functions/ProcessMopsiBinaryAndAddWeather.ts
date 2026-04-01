@@ -89,26 +89,33 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     `&start_minutely_15=${isoMinute}` +
     `&end_minutely_15=${isoMinute}`;
 
-  // Tässä lähetetään URL-pyyntö sääpalveluun
-  let weather: any;
-  try {
-    // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti.
-    // Tässä odotetaan vastauksen saapumista ja tallennetaan se response-muuttujaan.
-    const response = await fetch(url);
-    if (!response.ok) {
-      context.log(`Weather API virhe: ${response.status} ${response.statusText}`);
-      return { status: 502, body: `Sää-API virhe: ${response.status}` };
+  // Tässä lähetetään URL-pyyntö sääpalveluun, yritetään enintään 3 kertaa.
+  // Jos kaikki yritykset epäonnistuvat, weather jää null:ksi ja sääkentät tallennetaan null-arvoina.
+  let weather: any = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti.
+      // Tässä odotetaan vastauksen saapumista ja tallennetaan se response-muuttujaan.
+      const response = await fetch(url);
+      if (!response.ok) {
+        context.log(`Weather API virhe (yritys ${attempt}): ${response.status} ${response.statusText}`);
+        continue;
+      }
+      // response.json palauttaa asynkronisesti objektin, joka sisältää pyydetyt säätiedot.
+      const json = await response.json();
+      // Validoidaan weather-objekti
+      if (!json.minutely_15 || typeof json.minutely_15 !== 'object') {
+        context.log(`Virheellinen weather-vastaus (yritys ${attempt})`);
+        continue;
+      }
+      weather = json;
+      break; // Onnistui, poistutaan silmukasta
+    } catch (error) {
+      context.log(`Weather API kutsu epäonnistui (yritys ${attempt})`, error);
     }
-    // responce.json palauttaa asynkronisesti objektin, joka sisältää pyydetyt säätiedot.
-    weather = await response.json();
-    // Validoidaan weather-objekti
-    if (!weather.minutely_15 || typeof weather.minutely_15 !== 'object') {
-      context.log("Virheellinen weather-vastaus");
-      return { status: 502, body: "Säätietoja ei saatu" };
-    }
-  } catch (error) {
-    context.log("Weather API kutsu epäonnistui", error);
-    return { status: 502, body: "Sää-palvelun yhteys epäonnistui" };
+  }
+  if (weather === null) {
+    context.log("Säätiedot haettiin null-arvoilla, koska API ei vastannut kolmella yrityksellä");
   }
 
   // Käydään seuraavaksi jokainen mittaus läpi ja rakennetaan enriched-lista.
@@ -177,9 +184,9 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       lon: Number(lon.toFixed(5)),
       dust,
       humidity,
-      temperature: weather.minutely_15.temperature_2m[0],
-      wind_speed: Math.round((weather.minutely_15.wind_speed_10m[0] / 3.6) * 10) / 10,
-      rain: weather.minutely_15.precipitation[0] ?? null,
+      temperature: weather?.minutely_15.temperature_2m[0] ?? null,
+      wind_speed: weather ? Math.round((weather.minutely_15.wind_speed_10m[0] / 3.6) * 10) / 10 : null,
+      rain: weather?.minutely_15.precipitation[0] ?? null,
       color: humidity > 90 ? 999 : dust,
     });
   }
