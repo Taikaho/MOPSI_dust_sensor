@@ -1,6 +1,6 @@
 import { app, InvocationContext } from "@azure/functions";
 import { CosmosClient } from "@azure/cosmos"; 
-import crypto from "crypto";
+//import crypto from "crypto";
 
 
 /* apufunktio, joka hakee vaaditun ympäristömuuttujan. Virhe tulee, jos se puuttuu.
@@ -46,25 +46,52 @@ export async function storageQueueTrigger1(
         if (!data.mopsi) {
            throw new Error("mopsi field missing from message");
         }
+        
+        if (!data.device || !data.unixTs) {
+            throw new Error("device or unixTs missing from message");
+        }
 
         /*  Message Id triggerMetadatasta
             Käytetään viestintunnistetta dokumentin id:nä, jos se on saatavilla. Muuten luodaan uusi UUID. */
-        const messageId = context.triggerMetadata?.messageId;
+       // const messageId = context.triggerMetadata?.messageId;
+
+        // luodaan id dokumentille, joka on muotoa "device_unixTs", jotta sama mittausarvo ei tallennu useaan kertaan, koska Cosmos DB:n id-kenttä on uniikki.
+        const id = '${data.device}_${data.unixTs}';
+
+        const document = {
+            id,
+            ...data
+        };
 
         /*  Rakennetaan dokumentti, joka tallennetaan Cosmos DB:hen. 
             Sisältää joko viestintunnisteen tai uuden UUID:n id-kenttään, sekä kaikki data-kentät. */
-        const document = {
-            id: messageId ?? crypto.randomUUID(),
-            ...data
-        };
+        //  const document = {
+        //      id: messageId ?? crypto.randomUUID(),
+        //      ...data
+        //  };
 
         /* Tallennetaan dokumentti Cosmos DB:hen. Asynkroninen operaatio, joka odottaa valmistumistaan. */
         await container.items.create(document);
 
     } catch (error) {
-        context.error("Error saving to Cosmos:", error);
-        throw error;
+
+
+    if (
+        error.code === 409 ||     // HTTP 409 Conflict, joka Cosmos DB:ssä tarkoittaa, että dokumentti id:llä on jo olemassa
+        error.code === 11000 ||   // duplicate key error MongoDB:ssä
+        error.message?.includes("duplicate")
+    ) {
+        context.log(
+            "Duplicate measurement ignored:",
+            '${data.device}_${data.unixTs}'
+        );
+        return; // ei heitetä virhettä, vaan vain logataan ja palataan, koska tämä on odotettu tilanne, joka tarkoittaa että sama mittausarvo on jo tallennettu aiemmin.
     }
+
+    context.error("Error saving to Cosmos:", error);
+    throw error;
+}
+
 
 } 
 
