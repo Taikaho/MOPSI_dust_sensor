@@ -1,5 +1,5 @@
 /*
-13.3.2026 MK - päivitetty 3.4.
+13.3.2026 MK - päivitetty 6.4.
 
 Lopullinen sensoriohjelma. 
 Toimii jo, mutta ei millään tavalla valmis
@@ -38,44 +38,46 @@ bool gps_on = false;
 bool lora_on = false;
 
 // LASKURIT
-// Ohjelmaluupin viive, jolla säädetään mittaustaajuutta
+// Ohjelmaluupin viive (ms), jolla säädetään mittaustaajuutta
 const uint16_t LOOP_DELAY = 200;
 // Ohjelmaluupin laskuri. Määrää tapahtumien ajankohdat. 
 uint16_t loop_count = 1;
 // Payloadiin tallennettujen pölymittausten määrä (0...6)
 uint8_t payload_count = 0;
 
-// LORAn lähetyspuskuri 
+// LORA-radio
+// lähetyspuskuri 
 const uint8_t PAYLOAD_LENGTH = 48;
 unsigned char payload[PAYLOAD_LENGTH] = {0};
 // Funktio, joka lisää yhden mittauksen payload-puskuriin
 void payload_add();
 // Funktio, joka tyhjentää payload-puskurin
 void payload_clear();
-// Funktio, joka suorittaa LoraWAN-lähetyksen
-void send_lora();
+// Funktio, joka lähettää datapaketin (payload)
+void lora_send();
 
 // HONEYWELL-pölyanturi
 // Pölyanturin käynnistys- ja sammutusfunktiot
 void dust_start();
 void dust_stop();
-// Pölyarvon mittausfunktio: lukee PM10-arvon ja 
-//  tallentaa sen taulukkooon dust_values[10]: 
+// Funktio, joka lukee yhden PM10-arvon ja tallentaa sen vektoriin dust_values[10] 
 void dust_measure();
 uint8_t dust_values[10];
-// Funktio, joka palauttaa dust_values[10]-taulukon keskiarvon, eli mittauksen arvon
+// Funktio, joka palauttaa dust_values[10]-vektorin keskiarvon, eli mittauksen arvon
 uint8_t dust_mean();
 // Funktio, joka tekee CRC-tarkistuksen, että pölyanturilta 
 //  luettu arvo on siirtynyt oikein I2C-väylällä. 
 unsigned char Calc_CRC8(unsigned char *data, unsigned char Num);
 
-// GPS-olio ja aika- ja paikkatiedon tallennusmuuttujat
+// GPS
+// GPS-olio
 TinyGPSPlus gps; 
+// GPS:n aika- ja paikkatiedon tallennusmuuttujat
+uint8_t hours = 0, minutes = 0, seconds = 0;
 float lat_old = 0, lat_new = 0;
 float lon_old = 0, lon_new = 0;
-uint8_t hours = 0, minutes = 0, seconds = 0;
 // Funktio, joka lukee GPS-datan
-void measure_gps();
+void gps_measure();
 // Funktio, joka mittaa onko edellisen ja nykyisen sijainnin välinen 
 //  matka > GPS_DISTANCE, eli riittävä uuden mittauksen tekemiseen.
 bool if_distance();
@@ -84,30 +86,28 @@ const uint8_t GPS_DISTANCE = 20;
 // DHT22-lämpö/kosteusanturin olio: kytketty pinniin 5
 DHT dht22(5, DHT22);
 
-
-// LED
-// aikakeskeytys-timerin initialisointi
+// LEDin toiminta
+// Luo aikakeskeytys-timerin olion
 SAMDTimer ITimer(TIMER_TCC);
-// Ledin vilkuntafunktio (aikakeskeytysfunktio 200ms välein)
+// Ledin vilkutusfunktio (aikakeskeytysfunktio 200ms välein)
 void led_timer();
 // LED on kiinteä, kytketty pinniin 13
 const uint8_t LED_PIN = 13;
-// Määrää ledin tilan (on/off)
+// ledin tilan (on/off)
 volatile bool led_on = false;
-// Määrää hitaan vilkun taajuuden.Kasvaa yhdellä joka kerta, 
-//  kun on aikakatkaisu (200ms välein)
+// Keskeytysten lukumäärä, jonka avulla määrätään vilkkumisen taajuus
 volatile int led_count = 0;
-// Mittaa pikavilkun kestoa 
+// pikavilkun aloitusajankohta 
 volatile int led_quick_start = 0;
-//  asetettu 10 sekuntia = 50 x TIMER_INTERVAL (200ms)
+// pikavilkun kestoaika: asetettu 10 sekuntia = 50 x TIMER_INTERVAL (200ms)
 const uint8_t LED_QUICK_TIME = 50;
-// 0 = ei vilku, 1 = hidas, 2 = nopea
+// LEDin toiminta: 0 = ei vilku, 1 = hidas, 2 = nopea
 uint8_t led_speed = 0;
 
 void setup()
 {    
     // SETUP
-    // Ledin asetukset ja aikakeskeytysfuntion määritys
+    // Määritellään LEDin asetukset ja aikakeskeytysfuntio
     pinMode(LED_PIN, OUTPUT);
     ITimer.attachInterruptInterval_MS(TIMER_INTERVAL, led_timer);
     
@@ -130,7 +130,7 @@ void setup()
     // INITIALISOINTI
     Prln("Initialisointi");
     // Käynnistetaan 100% led initialisoinnin ajaksi
-    digitalWrite(LED_PIN, HIGH);
+    led_speed = 0;
     // Käynnistetään pölyanturi measurement moodiin
     // Usea "buuttaus" alussa auttaa asettamaan pölyarvot oikealle tasolle
     Pr("Pölyanturi odottaa ..");
@@ -146,75 +146,73 @@ void setup()
     // Odotetaan GPS-yhteyttä
     Pr("GPS odottaa ..");
     delay(2000);
-    
     if (gps_on){                       // poista if lopullisesta
         while (lat_new == 0){
-            measure_gps();
+            gps_measure();
             Pr("."); delay(5000);
         }
         // Tallennetaan aloituspaikka
         lat_old = lat_new;
         lon_old = lon_new;
     } else Prln("GPS OFF!");            // poista if lopullisesta
-
     Prln("GPS OK!");
     delay(1000);
 
     // 1. Pölymittaus
-    // Mitataan 10. ensimmäistä pölyarvoa ja tulostetaan ne - debuggausta
+    // Mitataan 10. ensimmäistä pölyn mittausarvoa ja tulostetaan ne - tulostus dust_measure()-funktiossa
     for (int i=0; i<10; i++){
         dust_measure();      
         delay(1000);
     }
-
-    // Lasketaan ja tulostetaan 1. pölymittaus
-    // Tulostetaan pölynmittaus
+    // Lasketaan ja tulostetaan 1. mittaus (keskiarvo)
     Pr("\t");Pr("pölynmittaus: pölyarvojen keskiarvo: ");Prln(dust_mean());
-
+    // Lisätään mittaus datapakettiin
     payload_add();
+    // Tulostetaan datapaketti
     Pr("\t");Pr(payload_count);Pr(". payload: ");
     for (int i=0; i<(payload_count*8); i++){
         Pr(payload[i], HEX);Pr("");
     }
     Prln();
- 
-    // Initialisointi valmis
-    // Sammutetaan 100% led siirrytään hitaaseen vilkuntaan
-    digitalWrite(LED_PIN, LOW);
-    // Asetetaan hidas vilkku
+    // Sammutetaan LED ja asetetaan hidas vilkku
     led_speed = 1;
 }
 
 void loop()  // ******************** LOOP **************************
 {
     /* Ohjelman toimintalogiikka: 
-     * Kun LED palaa yhtenäisesti alussa, sensori initialisoi itseään ja odottaa 
-     *  GPS-sijaintitietoa. Kun tämä on valmis, LED vilkkuu hitaasti merkiksi siitä, 
-     *  että laite on toimintavalmis ja mittaa koko ajan pölyn määrää. 
-     * Pölyarvo luetaan 2s välein ja tallennetaan 10-paikkaiseen vektoriin,
-     *  jossa on siis koko ajan 10 viimeisintä mittausta.
-     * GPS-arvo luetaan myös 2s välein, mutta se triggeröi pölymittauksen 
-     *  (keskiarvon laskennan) ja muun datan tallennuksen matkan perusteella.
-     *  Kun GPS triggeröi:
-     *  - vilkkuu led nopeasti 10 sekuntia
-     *  - lasketaan 10 viimeisimmän pölyarvon keskiarvo
-     *  - tallennetaan mittausaika ja -paikka
-     *  - luetaan kosteusarvo
-     *  - muodostetaan em. tiedoista 8 tavun kokoinen mittaus-tieto datapakettiin
-     * Kun on mitattu yhteensä 6 mittausta, ne lähetetään Lora-radiolla Netmoreen
-     *  yhtenä datapakettina ja homma alkaa alusta. 
-     *  Lähetyksen ajan LED palaa yhtenäisesti, eikä laite mittaa mitään.  
+     * 1. Alussa sensori initialisoi pölyanturin ja odottaa GPS-sijaintitietoa. 
+     * -  LED palaa koko ajan
+     * 2. Kun laite on mittausvalmis:
+     * -  LED vilkkuu hitaasti 
+     * -  Pölyarvo luetaan n. 2s välein ja tallennetaan 10-paikkaiseen vektoriin,
+     *    jossa on siis koko ajan 10 viimeisintä mittausta.
+     * -  GPS-arvo luetaan myös 2s välein. Jos etäisyys edelliseen mittauseen on 
+     *    riittävn suuri, GPS triggeröi mittauksen. 
+     * 3. Kun GPS triggeröi:
+     *  - LED vilkkuu nopeasti 10 sekuntia
+     *  - Lasketaan 10 viimeisimmän pölyarvon keskiarvo
+     *  - Tallennetaan mittausaika ja -paikka
+     *  - Luetaan kosteusarvo
+     *  - Muodostetaan em. tiedoista 8 tavun kokoinen mittaus-tieto datapakettiin
+     * 4. Kun on mitattu yhteensä 6 mittausta, aktivoituus Lora-radio:
+     *  - LED palaa jatkuvasti
+     *  - Mittaukset (datapaketti) lähetetään Netmoreen
+     *  - Nollataan datapaketti
+     *  - Laite ei mittaa mitään lähetyksen aikana.
+     * 5. Palataan kohtaan 2, eli laite on mittausvalmis  
     */
 
-    // 2s luuppi
+    // Mittausluuppi (ajetaan 2s välein)
     if (loop_count%10 == 0){
         // Luetaan uusi pölyarvo - tulostus funktiossa
         dust_measure(); 
-        // GPS-mittaus
-        measure_gps();
-        // Tarkistaa etäisyyden ja tarvitatessa luo uuden pölymittauksen
+        // GPS-anturin luenta
+        gps_measure();
+        // Tarkistetaan etäisyyden muutos edelliseen mittauspaikkaan
+        // Jos on riittävä, tehdään uusi mittaus
         if(if_distance()){
-            // Asetetaan nopea vilkku 10s
+            // Asetetaan nopea vilkku 10s ajaksi
             led_speed = 2;
             // Lisätään uusi mittaus datapaketiiin
             payload_add();
@@ -226,70 +224,82 @@ void loop()  // ******************** LOOP **************************
                 Pr(payload[i], HEX);Pr("");
             }
             Prln();
+            if (payload_count == 6){
+                // Datapaketin lähetys Loralla. 
+                // Osio ajetaan, kun 6 mittausta kasassa tai aikaviive sammuttaa laitteen - jälkimmäinen tekemättä
+                // Samlla buutataan pölyanturi
+            
+                // Asetetaan LED päälle
+                led_speed = 0;
+                // Sammutetaan pölyanturi
+                Prln("Dust OFF");
+                dust_stop();
+                // Lähetetään datapaketti
+                Prln("Lora lähettää...");
+                if (lora_on)                            // poista if lopullisesta versiosta
+                    lora_send();
+                else {
+                    delay(10000);
+                    Prln("Lora fake ok");
+                }
+                // Nollataan datapaketti ja laskuri
+                payload_clear();
+                // Käynnistetään pölyanturi
+                Prln("Dust ON");
+                dust_start();
+                // Sammutetaan LED ja asetetaan hidas vilkku
+                led_speed = 1;
+            }
         }
     }
-
-    if (payload_count == 6){
-        // Sammutetaan pölyanturi
-        Prln("Dust OFF");
-        dust_stop();
-        Prln("Lora lähettää...");
-        led_speed = 0;
-        digitalWrite(LED_PIN, HIGH);
-        if (lora_on)
-            send_lora();
-        else {
-            delay(10000);
-            Prln("Lora fake ok");
-        }
-        led_speed = 1;
-        digitalWrite(LED_PIN, LOW);
-        payload_clear();
-        // Käynnistetään pölyanturi
-        Prln("Dust ON");
-        dust_start();
-    }
-
-    loop_count++;
-    // Määritellään yhden luupin pituus (ms)
+    // Ajastetaan yhden luupin pituus (200 ms)
     delay(LOOP_DELAY);
-
+    loop_count++;
 }
 
-void led_timer(){
-    // hidas vilkku
-    if (led_speed == 1){
-        // Vaihtaa ledin tilaa joka 5. count (= 5x 200ms)
-        if (led_count >= 5){
+void led_timer(){              
+    // Timerin toiminta:
+    // Tämä funktio ajetan aikakeskeytyksellä joka 200. millisekunti
+    // Case 0 = LED päällä, case 1 = hidas vilkku, case 2 = nopea vilkku 10s ajan.
+    switch (led_speed){
+        case 0:
+            // LED palaa jatkuvasti
+            if (digitalRead(LED_PIN) == LOW)
+                digitalWrite(LED_PIN, HIGH);
+            break;
+        case 1:
+            // Hidas vilkku, vaihtaa ledin tilaa joka sekunti: 5. count (= 5x 200ms)
+            if (led_count >= 5){
+                digitalWrite(LED_PIN, led_on);
+                led_on = !led_on;
+                led_count = 0;
+            }
+            break;
+        case 2:
+            // Nopea vilkku: Vaihtaa Ledin tilaa joka count, eli 200ms välein
+            // Sammutetaan 10s kuluttua -> hidas vilkku
             digitalWrite(LED_PIN, led_on);
             led_on = !led_on;
-            led_count = 0;
-        }
-    } 
-    // nopea vilkku start
-    else if (led_speed == 2){
-        // vaihtaa Ledin tilaa joka count, eli 200ms välein
-        digitalWrite(LED_PIN, led_on);
-        led_on = !led_on;
-        led_quick_start = led_count;
-    }
-    // nopea vilkku stop
-    if (led_quick_start >= LED_QUICK_TIME){
-        // vaihtaa hitaan vilkun
-        led_speed = 1;
-        led_quick_start = 0;
+            led_quick_start++;
+            if (led_quick_start >= LED_QUICK_TIME){
+                led_speed = 1;
+                led_quick_start = 0;
+            }
+            break;
     }
     led_count++;
-    //Prln("*** TIMER ***");
 }
 
 bool if_distance()
 {
     // Funktio mittaa onko laite liikkunut riittävästi
     // Lasketaan matkaerot metreissä
-    if (gps_on){
+    if (gps_on){                                                        // poista if lopullisesta
         // Määritellään etäisyyden erot metreissä ja lasketaan 
         //  etäisyyden muutos edelliseen mittauspaikkaan
+        // 1 aste = 60 minuuttia
+        // 1 leveysminuutti (latitudi) = 1852m
+        // 1 pituusminuutti (longitudi) = 1852m * leveyspiirin kosini 
         int lat_dif = abs(lat_old - lat_new)*60*1852;
         int lon_dif = abs(lon_old - lon_new)*60*1852*cos(lat_new*PI/180);
         int distance = sqrt(lat_dif*lat_dif + lon_dif*lon_dif);
@@ -305,7 +315,7 @@ bool if_distance()
         }
         else
             return false;
-    } else {
+    } else {                                                               // poista if lopullisesta                                    
         if (loop_count%100 == 0)
             return true;
         else
@@ -313,10 +323,11 @@ bool if_distance()
     }
 }
 
-
-
-void send_lora()
+void lora_send()                                                            // Lisää aikakatkaisu ??
 {
+    // Funktio lähettää datapaketin Lora-radiolla
+    // Se odottaa vahvistusta lähetyksen onnistumisesta
+    // Lähetyksen timeout on 5 sekuntia
     bool send_ok = false;
     while (send_ok == false){
         send_ok = lora.transferPacketWithConfirmed(payload, PAYLOAD_LENGTH, 5);
@@ -329,12 +340,12 @@ void send_lora()
 
 void payload_add()
 {
-    // Luodaan lähetysarvot
-    // Muunnetaan latitude kokonaisluvuksi
-    // neljä desimaalia ja vähennetään offset 590000
+    // Funktio luo anturiarvoista 8 tavun kokoisen pakatun mittauksen datapakettiin 
+    // Toimintalogiikka on selitetty dokumentissa "dataprotokolla"
+
+    // Muunnetaan latitude (float, 4 desimaalia) kokonaisluvuksi ja vähennetään offset 590000
     uint32_t lat = round(lat_new*10000) - 590000; 
-    // Muunnetaan longitude kokonaisluvuksi
-    // neljä desimaalia ja vähennetään offset 190000
+    // Muunnetaan longitude (float, 4 desimaalia) kokonaisluvuksi ja vähennetään offset 190000
     uint32_t lon = round(lon_new*10000) - 190000; 
     // Lasketaan aika sekunteina, joka jaetaan kahdella
     uint32_t time = (hours*3600 + minutes*60 + seconds)/2;
@@ -344,7 +355,7 @@ void payload_add()
     uint32_t moist = round(dht22.readHumidity())/2;
 
     // Pakataan kokonaisluvut payload[48]-taulukkooon
-    // siirtää tallennukseen oikeaan aloitustavuun
+    // step-muuttuja siirtää tallennukseen oikeaan aloitustavuun
     uint8_t step = payload_count*8;
     // latitudi
 	payload[step + 0] = lat >> 9;
@@ -368,14 +379,16 @@ void payload_add()
 
 void payload_clear()
 {
-    // Funktio nollaa payload-lähetyspuskurin
+    // Funktio nollaa payload-lähetyspuskurin ja mittausten laskurin
     for (int i=0;i<48;i++)
         payload[i] = 0;
     payload_count = 0;
 }
 
-void measure_gps()
+void gps_measure()
 {
+    // Funktio noutaa GPS-sirulta aika- ja paikkatiedot
+
     // Tutkitaan, onko GPS:n sarjaportissa dataa
     while (Serial2.available() > 0) {
         // Luetaan dataa sarjaportista
@@ -397,6 +410,7 @@ void measure_gps()
 void dust_start()
 {
     // Funktio käynnistää pölyanturin measurement moodiin
+    // Hexa-arvot on saatu laitteen datasheetistä
     Wire.beginTransmission(0x08);
     Wire.write(0x00); Wire.write(0x10); Wire.write(0x05); 
         Wire.write(0x00); Wire.write(0xF6);
@@ -407,6 +421,7 @@ void dust_start()
 void dust_stop()
 {
     // Funktio sammuttaa pölyanturin stand by moodiin
+    // Hexa-arvot on saatu laitteen datasheetistä
     Wire.beginTransmission(0x08);
     Wire.write(0x01); Wire.write(0x04);
     Wire.endTransmission();
@@ -415,20 +430,21 @@ void dust_stop()
 
 void dust_measure()
 {
-    // Funktio lukee PM10-mittausarvon Honeywell-anturilta ja tallentaa 
-    //  sen taulukkoon dust_values[10]. Tallennus tapahtuu jatkuvana 
-    //  luuppina 0,1,...9,0,1,..., jolloin taulukossa on koko ajan 10 
-    //  viimeisintä mittausarvoa.
-    // PM10-arvo saadaan anturilta kahtena 8-bittisenä lukuarvona seuraavasti: 
-    //  PM10 = dust_buffer[9] * 256 + dust_buffer[10]
-    // Funktio lukee vain arvoja 0...255. 
-
+    /* Funktio lukee PM10-mittausarvon Honeywell-anturilta ja tallentaa 
+     *  sen taulukkoon dust_values[10]. Tallennus tapahtuu jatkuvana 
+     *  luuppina 0,1,...9,0,1,..., jolloin taulukossa on koko ajan 10 
+     *  viimeisintä mittausarvoa.
+     * PM10-arvo saadaan anturilta kahtena 8-bittisenä lukuarvona seuraavasti: 
+     *  PM10 = dust_buffer[9] * 256 + dust_buffer[10]
+     * Funktio lukee vain arvoja 0...255. 
+     */
     // Mittauskierrosten laskin
-    static uint8_t values_count = 0;
+    static uint8_t values_count = 0;                                    // Siirrä globaaliksi
     // Pölysensorin arvojen luentataulukko 
     uint8_t dust_buffer[12] = {0};
 
     // Haetaan mittausarvo pölyanturilta ja tarkastetaan sen CRC
+    // Hexa-arvot on saatu laitteen datasheetistä
     do {
         // I2C-luennan aloituskomento
         Wire.beginTransmission(0x08);
@@ -440,13 +456,14 @@ void dust_measure()
         for (uint8_t i=0;i<12;i++){
             dust_buffer[i] = Wire.read();
         }
+    // Tarkistetaan, että luenta on virheetön
     } while(Calc_CRC8(&dust_buffer[9], 2) != dust_buffer[11]);
 
     // Debuggaustulostus - poistetaan
     Pr(values_count+1);Pr(". pölyarvo: ");Prln(dust_buffer[10]);
 
-    // Tallentaa mittausarvon taulukkoon
-    // Jos dust_buffer[9] > 0, eli mittausarvo on yli 255, tallennetaan 255, 
+    // Tallennetaan mittausarvo taulukkoon
+    // Jos dust_buffer[9] > 0, eli mittausarvo on > 255, tallennetaan 255, 
     if (dust_buffer[9] > 0)
         dust_values[values_count] = 255;
     else
@@ -464,7 +481,6 @@ uint8_t dust_mean()
     // Arvoista poistetaan pienin ja suurin, ja lasketaan lopun 8:n keskiarvo.
     uint8_t min = 255, max = 0;
     uint16_t sum = 0;
-
     for (int i=0; i<10; i++){
         if (dust_values[i] < min)
             min = dust_values[i];
@@ -472,7 +488,7 @@ uint8_t dust_mean()
             max = dust_values[i];
         sum += dust_values[i];
     }
-    sum = sum - min -max;
+    sum = sum - min - max;
     return round(sum/8.0);
 }
 
@@ -492,4 +508,3 @@ unsigned char Calc_CRC8(unsigned char *data, unsigned char Num)
     }
     return crc;
 }
-
