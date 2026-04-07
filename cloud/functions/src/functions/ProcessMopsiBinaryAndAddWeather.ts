@@ -189,6 +189,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       rain: weather?.minutely_15.precipitation[0] ?? null,
       color: humidity > 90 ? 999 : dust,
     });
+    context.log(`Mittaus ${i + 1}/6 purettu ja lisätty jonoon: lat=${lat.toFixed(5)}, lon=${lon.toFixed(5)}, time=${time}, dust=${dust}, humidity=${humidity}`);
   }
 
   if (enrichedDataList.length === 0) {
