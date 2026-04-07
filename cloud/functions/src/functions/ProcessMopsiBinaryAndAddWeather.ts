@@ -141,7 +141,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       const result = getTimeFromPayload(section);
       if (result === null) throw new Error("null");
       // Päivämäärä + aika yhdistetään ISO-muotoon ja muunnetaan Unix-ajaksi sekunteina.
-      unixTime = Math.floor(new Date(`${date}T${result}Z`).getTime() / 1000); //<-- Z-kirjain tarkoittaa UTC-aikaa. getTime() palauttaa millisekunteina, joten siksi jako 1000:lla
+      unixTime = Math.floor(new Date(`${date}T${result}${getHelsinkiOffset(date)}`).getTime() / 1000); //<-- getHelsinkiOffset palauttaa Suomen UTC-offsetin (+02:00 tai +03:00) automaattisesti. getTime() palauttaa millisekunteina, joten siksi jako 1000:lla
       // Muodostetaan luettava aikaleima muodossa DD-MM-YYYY HH:MM
       const [yyyy, mm, dd] = date.split('-');
       const [h, min] = result.split(':');
@@ -295,4 +295,15 @@ function getHumidityFromPayload(payload: string): number | null {
   } catch (error) {
     return null;
   }
+}
+
+// Palauttaa Suomen UTC-offsetin annettuna päivämääränä (+03:00 kesäaikana, +02:00 talviaikana)
+function getHelsinkiOffset(dateStr: string): string {
+  // Luodaan päivämäärä puolenpäivän UTC-ajassa, jotta DST-raja ei vaikuta tulokseen
+  const d = new Date(dateStr + 'T12:00:00Z');
+  // Vertaillaan Helsingin aikaa ja UTC-aikaa toLocaleString-muunnoksen avulla
+  const helsinkiMs = new Date(d.toLocaleString('en-US', { timeZone: 'Europe/Helsinki' })).getTime();
+  const utcMs = new Date(d.toLocaleString('en-US', { timeZone: 'UTC' })).getTime();
+  const offsetHours = Math.round((helsinkiMs - utcMs) / 3600000);
+  return `+${String(offsetHours).padStart(2, '0')}:00`;
 }
