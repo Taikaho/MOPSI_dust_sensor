@@ -1,8 +1,11 @@
 /*
-13.3.2026 MK - päivitetty 6.4.
+13.3.2026 MK - päivitetty 18.4.
+Muutokset:
+- kaikki kokeilumuuttujat ovat koodin alussa
+- lisätty Serial Monitor-tulostuksia etäisyydelle edelliseen mittaukseen
 
 Lopullinen sensoriohjelma. 
-Toimii jo, mutta ei millään tavalla valmis
+Toimii, mutta ei millään tavalla valmis
 Testattu vain Arduino IDE:llä
 
 Terminologiaa:
@@ -34,8 +37,9 @@ Terminologiaa:
 // GLOBAALIT MUUTTUJAT JA FUNKTIOT
 // YLEISET
 // Testauksen muuttujat
-bool gps_on = false;
-bool lora_on = false;
+bool gps_on = true;
+bool lora_on = true;
+const uint8_t GPS_DISTANCE = 50;
 
 // LASKURIT
 // Ohjelmaluupin viive (ms), jolla säädetään mittaustaajuutta
@@ -81,7 +85,6 @@ void gps_measure();
 // Funktio, joka mittaa onko edellisen ja nykyisen sijainnin välinen 
 //  matka > GPS_DISTANCE, eli riittävä uuden mittauksen tekemiseen.
 bool if_distance();
-const uint8_t GPS_DISTANCE = 20;
 
 // DHT22-lämpö/kosteusanturin olio: kytketty pinniin 5
 DHT dht22(5, DHT22);
@@ -174,6 +177,7 @@ void setup()
         Pr(payload[i], HEX);Pr("");
     }
     Prln();
+    Pr("\tlat: ");Pr(lat_new, 4);Pr("  lon: ");Prln(lon_new, 4);
     // Sammutetaan LED ja asetetaan hidas vilkku
     led_speed = 1;
 }
@@ -224,6 +228,8 @@ void loop()  // ******************** LOOP **************************
                 Pr(payload[i], HEX);Pr("");
             }
             Prln();
+            Pr("\tlat: ");Pr(lat_new, 4);Pr("  lon: ");Prln(lon_new, 4);
+
             if (payload_count == 6){
                 // Datapaketin lähetys Loralla. 
                 // Osio ajetaan, kun 6 mittausta kasassa tai aikaviive sammuttaa laitteen - jälkimmäinen tekemättä
@@ -303,9 +309,9 @@ bool if_distance()
         int lat_dif = abs(lat_old - lat_new)*60*1852;
         int lon_dif = abs(lon_old - lon_new)*60*1852*cos(lat_new*PI/180);
         int distance = sqrt(lat_dif*lat_dif + lon_dif*lon_dif);
-        Pr("Latitudi: "); Prln(lat_new, 7); 
-        Pr("Longitudi: "); Prln(lon_new, 7); 
-        Pr("Etäisyys: "); Prln(distance); 
+        //Pr("Latitudi: "); Prln(lat_new, 7); 
+        //Pr("Longitudi: "); Prln(lon_new, 7); 
+        Pr("\tDistance: "); Pr(distance);Prln(" m"); 
         // Jos asetusarvo ylittyy...
         if (distance > GPS_DISTANCE){ 
             // ...tallennetaan mittauspaikka, johon etäisyyttä verrataan
