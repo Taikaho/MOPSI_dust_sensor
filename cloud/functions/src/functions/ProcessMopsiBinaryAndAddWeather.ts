@@ -96,7 +96,11 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     try {
       // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti.
       // Tässä odotetaan vastauksen saapumista ja tallennetaan se response-muuttujaan.
-      const response = await fetch(url);
+      // 20.4.26 lisäys ---> AbortController katkaisee haun 3 sekunnin jälkeen, jotta 3 yritystä mahtuu Netmoren 10s ikkunaan
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      const response = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
       if (!response.ok) {
         context.log(`Weather API virhe (yritys ${attempt}): ${response.status} ${response.statusText}`);
         continue;
@@ -141,11 +145,21 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       const result = getTimeFromPayload(section);
       if (result === null) throw new Error("null");
       // Päivämäärä + aika yhdistetään ISO-muotoon ja muunnetaan Unix-ajaksi sekunteina.
-      unixTime = Math.floor(new Date(`${date}T${result}${getHelsinkiOffset(date)}`).getTime() / 1000); //<-- getHelsinkiOffset palauttaa Suomen UTC-offsetin (+02:00 tai +03:00) automaattisesti. getTime() palauttaa millisekunteina, joten siksi jako 1000:lla
-      // Muodostetaan luettava aikaleima muodossa DD-MM-YYYY HH:MM
-      const [yyyy, mm, dd] = date.split('-');
-      const [h, min] = result.split(':');
-      time = `${dd}-${mm}-${yyyy} ${String(h).padStart(2, '0')}:${min}`;
+      // Sensori tallentaa UTC-aikaa, joten käytetään Z-suffiksia ja saadaan oikea unixTs.
+      const utcDate = new Date(`${date}T${result}Z`);
+      unixTime = Math.floor(utcDate.getTime() / 1000);
+      // Muodostetaan luettava aikaleima Suomen aikaan muunnettuna (DD-MM-YYYY HH:MM)
+      const parts = new Intl.DateTimeFormat('fi-FI', {
+        timeZone: 'Europe/Helsinki',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).formatToParts(utcDate);
+      const getPart = (type: string) => parts.find(p => p.type === type)?.value ?? '';
+      time = `${getPart('day')}-${getPart('month')}-${getPart('year')} ${getPart('hour')}:${getPart('minute')}`;
     } catch {
       context.log(`Mittauksen ${i}: ajan purku epäonnistui, ohitetaan`);
       continue;
@@ -295,15 +309,4 @@ function getHumidityFromPayload(payload: string): number | null {
   } catch (error) {
     return null;
   }
-}
-
-// Palauttaa Suomen UTC-offsetin annettuna päivämääränä (+03:00 kesäaikana, +02:00 talviaikana)
-function getHelsinkiOffset(dateStr: string): string {
-  // Luodaan päivämäärä puolenpäivän UTC-ajassa, jotta DST-raja ei vaikuta tulokseen
-  const d = new Date(dateStr + 'T12:00:00Z');
-  // Vertaillaan Helsingin aikaa ja UTC-aikaa toLocaleString-muunnoksen avulla
-  const helsinkiMs = new Date(d.toLocaleString('en-US', { timeZone: 'Europe/Helsinki' })).getTime();
-  const utcMs = new Date(d.toLocaleString('en-US', { timeZone: 'UTC' })).getTime();
-  const offsetHours = Math.round((helsinkiMs - utcMs) / 3600000);
-  return `+${String(offsetHours).padStart(2, '0')}:00`;
 }
