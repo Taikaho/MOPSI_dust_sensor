@@ -1,11 +1,8 @@
 /*
-13.3.2026 MK - päivitetty 18.4.
-Muutokset:
-- kaikki kokeilumuuttujat ovat koodin alussa
-- lisätty Serial Monitor-tulostuksia etäisyydelle edelliseen mittaukseen
+13.3.2026 MK - päivitetty 23.4.
 
 Lopullinen sensoriohjelma. 
-Toimii, mutta ei millään tavalla valmis
+Toimii, mutta ei vielä valmis
 Testattu vain Arduino IDE:llä
 
 Terminologiaa:
