@@ -1,9 +1,11 @@
 /*
-13.3.2026 MK - päivitetty 23.4.
+13.3.2026 MK - päivitetty 24.4.
 
 Lopullinen sensoriohjelma. 
 Toimii, mutta ei vielä valmis
 Testattu vain Arduino IDE:llä
+Koodiin on päivitetty paikollaanolo 5 min ja tunnin raja
+
 
 Terminologiaa:
 - mittausarvo = yksittäinen pölyanturilta saatu PM10-lukuarvo
@@ -35,22 +37,23 @@ Terminologiaa:
 // TESTAUS
 bool gps_on = true;
 bool lora_on = true;
-const uint8_t GPS_DISTANCE = 200;
+// Hyviä arvoja: Kävely 50, fillari 150, auto (ehkä) 200-400
+const uint8_t GPS_DISTANCE = 50;
 
 // OHJELMALUUPPI
 // Ohjelmaluupin viive (ms), jolla säädetään mittaustaajuutta
 // Kaikki ajastukset ovat tämän kerrannaisia 
-const uint16_t LOOP_DELAY = 100;
+const uint8_t LOOP_DELAY = 100;
 // Ohjelmaluupin laskuri. Määrää tapahtumien ajankohdat. 
 uint32_t loop_count = 1;
 // Aika edellisestä mittauksesta (x 100ms)
-uint32_t previous_count = 1;
+uint16_t previous_count = 1;
 // Paikoillaanoloaika (1min = 600 x 100ms)
-const uint16_t STILL_LIMIT = 100;
+const uint16_t STILL_LIMIT = 1800;
 // Laskee paikalla tehtyjä peräkkäisiä mittauksia
-uint8_t sleep_count = 0;
+uint16_t sleep_count = 0;
 // Aika, jonka kuluttua ei enää mitata paikoillaan
-const uint16_t SLEEP_LIMIT = 10;
+const uint8_t SLEEP_LIMIT = 12;
 
 // LORA + Payload
 // lähetyspuskuri 
@@ -180,7 +183,8 @@ void setup()
     // Lasketaan ja tulostetaan 1. mittaus (keskiarvo)
     Pr("\t");Pr("pölynmittaus: pölyarvojen keskiarvo: ");Prln(dust_mean());
     // Lisätään mittaus datapakettiin
-    payload_add();
+
+    payload_add();                                                      // Poista? 
     // Tulostetaan datapaketti
     Pr("\t");Pr(payload_count);Pr(". payload: ");
     for (int i=0; i<(payload_count*8); i++){
@@ -199,21 +203,27 @@ void loop()  // ******************** LOOP **************************
      * -  LED palaa koko ajan
      * 2. Kun laite on mittausvalmis:
      * -  LED vilkkuu hitaasti 
-     * -  Pölyarvo luetaan n. 2s välein ja tallennetaan 10-paikkaiseen vektoriin,
-     *    jossa on siis koko ajan 10 viimeisintä mittausta.
-     * -  GPS-arvo luetaan myös 2s välein. Jos etäisyys edelliseen mittauseen on 
-     *    riittävn suuri, GPS triggeröi mittauksen. 
-     * 3. Kun GPS triggeröi:
-     *  - LED vilkkuu nopeasti 6 sekuntia
-     *  - Lasketaan 10 viimeisimmän pölyarvon keskiarvo
-     *  - Tallennetaan mittausaika ja -paikka
-     *  - Luetaan kosteusarvo
-     *  - Muodostetaan em. tiedoista 8 tavun kokoinen mittaus-tieto datapakettiin
-     * 4. Kun on mitattu yhteensä 6 mittausta, aktivoituus Lora-radio:
-     *  - LED palaa jatkuvasti
-     *  - Mittaukset (datapaketti) lähetetään Netmoreen
-     *  - Nollataan datapaketti
-     *  - Laite ei mittaa mitään lähetyksen aikana.
+     * -  Pölyarvo luetaan n. 1s välein ja tallennetaan 6-paikkaiseen vektoriin,
+     *    jossa on siis koko ajan 6 viimeisintä pölyarvoa.
+     * -  GPS-arvo luetaan myös 1s välein. 
+     * a) Jos etäisyys edelliseen mittauseen on riittävän suuri, GPS triggeröi mittauksen. 
+     * b) Jos GPS-arvo ei muutu (laite paikoillaan) niin ajastin triggeröi mittauksen 5 min välein
+     * -  Jos laite on ollut paikoillaan 1 tunnin, niin se ei enää mittaa ajan perusteella, 
+     *    vaan odottaa GPS:n triggeröintiä ei liikkeelle lähtöä.   
+     * 3. Kun GPS tai aikamääritys triggeröi:
+     * -  LED vilkkuu nopeasti 6 sekuntia
+     * -  Lasketaan 6 viimeisimmän pölyarvon keskiarvo, suurin ja pienin poistaen
+     * -  Tallennetaan mittausaika ja -paikka
+     * -  Luetaan ja tallennetaan kosteusarvo
+     * -  Muodostetaan em. tiedoista 8 tavun kokoinen mittaus-tieto payloadiin
+     * 4. Kun on tehty yhteensä 6 mittausta, aktivoituu Lora-radio:
+     * -  LED palaa jatkuvasti
+     * a) Payload (6 mittausta) lähetetään Netmoreen
+     * -  Nollataan payload
+     * -  Laite ei mittaa mitään lähetyksen aikana.
+     * b) Jos Payloadin lähetys ei onnistu (3 yritystä), Lora initialisoidaan uudelleen
+     * c) Jos uudelleeninitialisointi ei auta, laite restoidaan ja sen toiminta alkaa alusta,  
+     *    ja kaikki aiemmat tiedot menetetään.
      * 5. Palataan kohtaan 2, eli laite on mittausvalmis  
     */
 
@@ -221,21 +231,23 @@ void loop()  // ******************** LOOP **************************
     if (loop_count%10 == 0){
         // Luetaan uusi pölyarvo - tulostus funktiossa
         dust_measure(); 
-        // GPS-anturin luenta
+        // Luetaan GPS-anturin lukema
         gps_measure();
-        // Tarkistetaan etäisyyden muutos edelliseen mittauspaikkaan
-        // Jos on riittävä, tai aika täynnä, tehdään uusi mittaus
+        // Päätetään tehdäänkö uusi mittaus:
+        // - jos etäisyyden muutos edelliseen mittauspaikkaan riittävä
+        // - jos paikallaanoloaika on täynnä (5 min / 3000 loop_countia), mutta
+        //   ei ole kulunut tuntia paikoillaan (12 mittausta / 12 sleep_countia)
         if(if_distance() || previous_count >= STILL_LIMIT){
             // Nollataan edellinen mittaus
             previous_count = 0;
-            // Kasvatetaan sleep_count - if_distance() nollaa
+            // Kasvatetaan sleep_count - if_distance()==true nollaa
             sleep_count++;
-            if (sleep_count == 15)
-                sleep_count = 0;
+            // if (sleep_count == 15)               //debugging
+            //    sleep_count = 0;
             // Ei mittaa, jos sleep_count > 10
             Pr("Sleep_count: ");Prln(sleep_count);
             if (sleep_count >= SLEEP_LIMIT)
-                goto Break;
+                goto Break;                         // Poistuu ylemmän if-lauseen koodista
             // Asetetaan nopea vilkku 10s ajaksi
             led_speed = 2;
             // Lisätään uusi mittaus datapaketiiin
@@ -249,17 +261,15 @@ void loop()  // ******************** LOOP **************************
             }
             Prln();
             Pr("\tlat: ");Pr(lat_new, 4);Pr("  lon: ");Prln(lon_new, 4);
-
-            if (payload_count == 6){
-                // Datapaketin lähetys Loralla. 
-                // Osio ajetaan, kun 6 mittausta kasassa tai aikaviive sammuttaa laitteen - jälkimmäinen tekemättä
-                // Samlla buutataan pölyanturi
             
+            // Päätetään lähetetäänkö payload
+            // Osio ajetaan, kun 6 mittausta kasassa
+            if (payload_count == 6){
                 // Asetetaan LED päälle
                 led_speed = 0;
                 // Sammutetaan pölyanturi
-                Prln("Dust OFF");
-                dust_stop();
+                //Prln("Dust OFF");
+                //dust_stop();
                 // Lähetetään datapaketti
                 Prln("Lora lähettää...");
                 if (lora_on)                            // poista if lopullisesta versiosta
@@ -271,8 +281,8 @@ void loop()  // ******************** LOOP **************************
                 // Nollataan datapaketti ja laskuri
                 payload_clear();
                 // Käynnistetään pölyanturi
-                Prln("Dust ON");
-                dust_start();
+                //Prln("Dust ON");
+                //dust_start();
                 // Sammutetaan LED ja asetetaan hidas vilkku
                 led_speed = 1;
             }
@@ -283,6 +293,41 @@ void loop()  // ******************** LOOP **************************
     delay(LOOP_DELAY);
     loop_count++;
     previous_count++;
+}
+
+bool if_distance()
+{
+    // Funktio mittaa onko laite liikkunut riittävästi
+    // Lasketaan matkaerot metreissä
+    if (gps_on){                                                        // poista if lopullisesta
+        // Määritellään etäisyyden erot metreissä ja lasketaan 
+        //  etäisyyden muutos edelliseen mittauspaikkaan
+        // 1 aste = 60 minuuttia
+        // 1 leveysminuutti (latitudi) = 1852m
+        // 1 pituusminuutti (longitudi) = 1852m * leveyspiirin kosini 
+        int lat_dif = abs(lat_old - lat_new)*60*1852;
+        int lon_dif = abs(lon_old - lon_new)*60*1852*cos(lat_new*PI/180);
+        int distance = sqrt(lat_dif*lat_dif + lon_dif*lon_dif);
+        //Pr("Latitudi: "); Prln(lat_new, 7); 
+        //Pr("Longitudi: "); Prln(lon_new, 7); 
+        Pr("\tDistance: "); Pr(distance);Pr("m, previous_count: ");Prln(previous_count);
+        Pr("\tlat: ");Pr(lat_new, 7);Pr("  lon: ");Prln(lon_new, 7);
+        // Jos asetusarvo ylittyy...
+        if (distance >= GPS_DISTANCE){ 
+            // ...tallennetaan mittauspaikka, johon etäisyyttä verrataan
+            lat_old = lat_new;
+            lon_old = lon_new;
+            sleep_count = 0;
+            return true;
+        }
+        else
+            return false;
+    } else {                                                               // poista if lopullisesta                                    
+        if (loop_count%100 == 0)
+            return true;
+        else
+            return false;
+    }
 }
 
 void led_timer(){              
@@ -316,41 +361,6 @@ void led_timer(){
             break;
     }
     led_count++;
-}
-
-bool if_distance()
-{
-    // Funktio mittaa onko laite liikkunut riittävästi
-    // Lasketaan matkaerot metreissä
-    if (gps_on){                                                        // poista if lopullisesta
-        // Määritellään etäisyyden erot metreissä ja lasketaan 
-        //  etäisyyden muutos edelliseen mittauspaikkaan
-        // 1 aste = 60 minuuttia
-        // 1 leveysminuutti (latitudi) = 1852m
-        // 1 pituusminuutti (longitudi) = 1852m * leveyspiirin kosini 
-        int lat_dif = abs(lat_old - lat_new)*60*1852;
-        int lon_dif = abs(lon_old - lon_new)*60*1852*cos(lat_new*PI/180);
-        int distance = sqrt(lat_dif*lat_dif + lon_dif*lon_dif);
-        //Pr("Latitudi: "); Prln(lat_new, 7); 
-        //Pr("Longitudi: "); Prln(lon_new, 7); 
-        Pr("\tDistance: "); Pr(distance);Pr("m, previous_count: ");Prln(previous_count);
-        Pr("\tlat: ");Pr(lat_new, 7);Pr("  lon: ");Prln(lon_new, 7);
-        // Jos asetusarvo ylittyy...
-        if (distance >= GPS_DISTANCE){ 
-            // ...tallennetaan mittauspaikka, johon etäisyyttä verrataan
-            lat_old = lat_new;
-            lon_old = lon_new;
-            return true;
-        }
-        else
-            return false;
-    } else {                                                               // poista if lopullisesta                                    
-        if (loop_count%100 == 0)
-            return true;
-        else
-            return false;
-    }
-    
 }
 
 void lora_start()
