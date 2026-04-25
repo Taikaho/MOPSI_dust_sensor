@@ -316,7 +316,7 @@ bool if_distance()
         Pr("\tlat: ");Pr(lat_new, 8);Pr("  lon: ");Prln(lon_new, 8);
         Pr("\tTime: ");Pr(minutes);Pr(":");Prln(seconds);
         // Jos asetusarvo ylittyy...
-        if (distance >= GPS_DISTANCE){ 
+        if (distance >= GPS_DISTANCE && distance < 10*GPS_DISTANCE){ 
             // ...tallennetaan mittauspaikka, johon etäisyyttä verrataan
             lat_old = lat_new;
             lon_old = lon_new;
