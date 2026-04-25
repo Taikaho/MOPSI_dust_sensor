@@ -1,11 +1,11 @@
 /*
-13.3.2026 MK - päivitetty 24.4.
+13.3.2026 MK - päivitetty 25.4.
 
 Lopullinen sensoriohjelma. 
 Toimii, mutta ei vielä valmis
 Testattu vain Arduino IDE:llä
-Koodiin on päivitetty paikollaanolo 5 min ja tunnin raja
-
+Koodiin on päivitetty paikollaanolo 5 min 
+ja tunnin raja, jota ei ole vielä testattu
 
 Terminologiaa:
 - mittausarvo = yksittäinen pölyanturilta saatu PM10-lukuarvo
@@ -38,18 +38,19 @@ Terminologiaa:
 bool gps_on = true;
 bool lora_on = true;
 // Hyviä arvoja: Kävely 50, fillari 150, auto (ehkä) 200-400
-const uint8_t GPS_DISTANCE = 50;
+const uint8_t GPS_DISTANCE = 100;
 
 // OHJELMALUUPPI
-// Ohjelmaluupin viive (ms), jolla säädetään mittaustaajuutta
+// Ohjelmaluupin viive (100 ms), jolla säädetään mittaustaajuutta
 // Kaikki ajastukset ovat tämän kerrannaisia 
 const uint8_t LOOP_DELAY = 100;
 // Ohjelmaluupin laskuri. Määrää tapahtumien ajankohdat. 
 uint32_t loop_count = 1;
 // Aika edellisestä mittauksesta (x 100ms)
 uint16_t previous_count = 1;
-// Paikoillaanoloaika (1min = 600 x 100ms)
-const uint16_t STILL_LIMIT = 1800;
+// Paikoillaanoloaika, jonka jälkeen tehdään mittaus ilman siirtymää
+// (1 = 100ms, 1800 = 3min, 3000 = 5min)
+const uint16_t STILL_LIMIT = 3000;
 // Laskee paikalla tehtyjä peräkkäisiä mittauksia
 uint16_t sleep_count = 0;
 // Aika, jonka kuluttua ei enää mitata paikoillaan
@@ -93,6 +94,7 @@ TinyGPSPlus gps;
 uint8_t hours = 0, minutes = 0, seconds = 0;
 float lat_old = 0, lat_new = 0;
 float lon_old = 0, lon_new = 0;
+uint32_t value = 0;
 // Funktio, joka lukee GPS-datan
 void gps_measure();
 // Funktio, joka mittaa onko edellisen ja nykyisen sijainnin välinen 
@@ -311,7 +313,8 @@ bool if_distance()
         //Pr("Latitudi: "); Prln(lat_new, 7); 
         //Pr("Longitudi: "); Prln(lon_new, 7); 
         Pr("\tDistance: "); Pr(distance);Pr("m, previous_count: ");Prln(previous_count);
-        Pr("\tlat: ");Pr(lat_new, 7);Pr("  lon: ");Prln(lon_new, 7);
+        Pr("\tlat: ");Pr(lat_new, 8);Pr("  lon: ");Prln(lon_new, 8);
+        Pr("\tTime: ");Pr(minutes);Pr(":");Prln(seconds);
         // Jos asetusarvo ylittyy...
         if (distance >= GPS_DISTANCE){ 
             // ...tallennetaan mittauspaikka, johon etäisyyttä verrataan
@@ -467,6 +470,7 @@ void gps_measure()
                 hours = gps.time.hour();
                 minutes= gps.time.minute();
                 seconds = gps.time.second();
+                //value = gps.time.second();
             } 
         }
     }
