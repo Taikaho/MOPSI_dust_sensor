@@ -8,6 +8,11 @@ const payloadList: any[] = [];
 // Tyhjennetään lista 5 minuutin välein, jotta muisti ei kasva rajattomasti
 setInterval(() => { payloadList.length = 0; }, 5 * 60 * 1000);
 
+// Laitekohtainen sääcache. Avaimena devEui, arvona säädata ja hakuhetki millisekunteina.
+// Jokaiselle laitteelle säilytetään omat säätiedot, jotka päivittyvät vasta kun edellisestä päivityksestä on kulunut CACHE_TTL_MS verran aikaa.
+const weatherCache = new Map<string, { weather: any, fetchedAt: number }>();
+const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minuuttia
+
 // Queue-output binding
 const outQueue = output.storageQueue({
   queueName: "mopsi-decoded-and-riched-data",   // luo/valitse jonon nimi
@@ -76,7 +81,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   // Muodostetaan aikaleima 15 minuutin tarkkuudella, joka on Open-Meteon minutely_15 vaatimuksena.
   const [fh, fm] = firstTime.split(':').map(Number);
   const payloadHour = String(fh).padStart(2, '0'); // padStart lisää tarvittaessa etunollan, jotta saadaan aina 2 numeroa
-  const roundedMin = String(Math.floor(fm / 15) * 15).padStart(2, '0'); // pyöristetään alas lähimpään 15 min
+  const roundedMin = String(Math.floor(fm / 15) * 15).padStart(2, '0'); // pyöristetään alas lähimpään 15 min. Muuten open meteo antaa virheen
   const isoMinute = `${date}T${payloadHour}:${roundedMin}`; // YYYY-MM-DDTHH:MM muoto
 
   // Muodostetaan Open-Meteo apin URL.
@@ -89,41 +94,54 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     `&start_minutely_15=${isoMinute}` +
     `&end_minutely_15=${isoMinute}`;
 
-  // Tässä lähetetään URL-pyyntö sääpalveluun, yritetään enintään 3 kertaa.
-  // Jos kaikki yritykset epäonnistuvat, weather jää null:ksi ja sääkentät tallennetaan null-arvoina.
+  // Tarkistetaan ensin laitekohtainen sääcache. Jos edellisestä hausta on alle 15 min, käytetään cachen tietoja eikä kutsuta Open-Meteoa ollenkaan.
   let weather: any = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti.
-      // Tässä odotetaan vastauksen saapumista ja tallennetaan se response-muuttujaan.
-      // 20.4.26 lisäys ---> AbortController katkaisee haun 3 sekunnin jälkeen, jotta 3 yritystä mahtuu Netmoren 10s ikkunaan
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
-      const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!response.ok) {
-        context.log(`Weather API virhe (yritys ${attempt}): ${response.status} ${response.statusText}`);
-        continue;
+  const cached = weatherCache.get(devEui);
+  const now = Date.now();
+  if (cached && (now - cached.fetchedAt) < CACHE_TTL_MS) {
+    weather = cached.weather;
+    const ageSeconds = Math.floor((now - cached.fetchedAt) / 1000); // lasketaan cachen ikä sekunteina. Tämä on vain loggausta varten
+    context.log(`Käytetään cachen säätietoja laitteelle ${devEui} (ikä ${ageSeconds}s)`);
+  } else {
+    // Cache on vanhentunut tai sitä ei ole. Lähetetään URL-pyyntö sääpalveluun, yritetään enintään 3 kertaa.
+    // Jos kaikki yritykset epäonnistuvat, weather jää null:ksi ja sääkentät tallennetaan null-arvoina.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        // fetch on Node.js sisäänrakennettu funktio HTTP-pyyntöjen tekemiseen. Se palauttaa Promise-olion, jolloin voidaan käsitellä asynkronisesti.
+        // Tässä odotetaan vastauksen saapumista ja tallennetaan se response-muuttujaan.
+        // 20.4.26 lisäys ---> AbortController katkaisee haun 3 sekunnin jälkeen, jotta 3 yritystä mahtuu Netmoren 10s ikkunaan
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 3000);
+        const response = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeout);
+        if (!response.ok) {
+          context.log(`Weather API virhe (yritys ${attempt}): ${response.status} ${response.statusText}`);
+          continue;
+        }
+        // response.json palauttaa asynkronisesti objektin, joka sisältää pyydetyt säätiedot.
+        const json = await response.json();
+        // Katsotaan, että saatiin weather-objekti
+        if (!json.minutely_15 || typeof json.minutely_15 !== 'object') {
+          context.log(`Virheellinen weather-vastaus (yritys ${attempt})`);
+          continue;
+        }
+        weather = json;
+        break; 
+      } catch (error) {
+        context.log(`Weather API kutsu epäonnistui (yritys ${attempt})`, error);
       }
-      // response.json palauttaa asynkronisesti objektin, joka sisältää pyydetyt säätiedot.
-      const json = await response.json();
-      // Validoidaan weather-objekti
-      if (!json.minutely_15 || typeof json.minutely_15 !== 'object') {
-        context.log(`Virheellinen weather-vastaus (yritys ${attempt})`);
-        continue;
-      }
-      weather = json;
-      break; // Onnistui, poistutaan silmukasta
-    } catch (error) {
-      context.log(`Weather API kutsu epäonnistui (yritys ${attempt})`, error);
     }
-  }
-  if (weather === null) {
-    context.log("Säätiedot haettiin null-arvoilla, koska API ei vastannut kolmella yrityksellä");
+    if (weather === null) {
+      context.log("Säätiedot haettiin null-arvoilla, koska API ei vastannut kolmella yrityksellä");
+    } else {
+      // Tallennetaan onnistunut haku laitekohtaiseen cacheen, jotta seuraavat samalta laitteelta tulevat mittaukset voivat käyttää sitä 15 minuuttia.
+      weatherCache.set(devEui, { weather, fetchedAt: Date.now() });
+      context.log(`Säätiedot haettiin ja tallennettiin cacheen laitteelle ${devEui}`);
+    }
   }
 
   // Käydään seuraavaksi jokainen mittaus läpi ja rakennetaan enriched-lista.
-  const enrichedDataList: object[] = [];
+  const enrichedDataList: object[] = []; // <---- TODO: määrittele tarkemmin kentät ja tyypit, joka vastaa MongoDB:n rakennetta. Se on vähän niin kuin ts:n idea. Nyt mitkä vain tyypit pääsevät läpi
 
   for (let i = 0; i < sections.length; i++) {
     const section = sections[i];
@@ -144,11 +162,11 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     try {
       const result = getTimeFromPayload(section);
       if (result === null) throw new Error("null");
-      // Päivämäärä + aika yhdistetään ISO-muotoon ja muunnetaan Unix-ajaksi sekunteina.
+      // Päivämäärä + aika yhdistetään ISO-muotoon ja muunnetaan Unix-ajaksi millisekunteina.
       // Sensori tallentaa UTC-aikaa, joten käytetään Z-suffiksia ja saadaan oikea unixTs.
       const utcDate = new Date(`${date}T${result}Z`);
-      unixTime = Math.floor(utcDate.getTime() / 1000);
-      // Muodostetaan luettava aikaleima Suomen aikaan muunnettuna (DD-MM-YYYY HH:MM)
+      unixTime = utcDate.getTime();
+      // Muodostetaan luettava aikaleima Suomen aikaan muunnettuna (DD-MM-YYYY HH:MM:SS)
       const parts = new Intl.DateTimeFormat('fi-FI', {
         timeZone: 'Europe/Helsinki',
         day: '2-digit',
@@ -156,10 +174,11 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
         year: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
+        second: '2-digit',
         hour12: false
       }).formatToParts(utcDate);
       const getPart = (type: string) => parts.find(p => p.type === type)?.value ?? '';
-      time = `${getPart('day')}-${getPart('month')}-${getPart('year')} ${getPart('hour')}:${getPart('minute')}`;
+      time = `${getPart('day')}-${getPart('month')}-${getPart('year')} ${getPart('hour')}:${getPart('minute')}:${getPart('second')}`;
     } catch {
       context.log(`Mittauksen ${i}: ajan purku epäonnistui, ohitetaan`);
       continue;
@@ -201,7 +220,6 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       temperature: weather?.minutely_15.temperature_2m[0] ?? null,
       wind_speed: weather ? Math.round((weather.minutely_15.wind_speed_10m[0] / 3.6) * 10) / 10 : null,
       rain: weather?.minutely_15.precipitation[0] ?? null,
-      color: humidity > 90 ? 999 : dust,
     });
     context.log(`Mittaus ${i + 1}/6 purettu ja lisätty jonoon: lat=${lat.toFixed(5)}, lon=${lon.toFixed(5)}, time=${time}, dust=${dust}, humidity=${humidity}`);
   }
