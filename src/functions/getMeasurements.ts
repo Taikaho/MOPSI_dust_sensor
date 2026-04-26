@@ -25,12 +25,12 @@ export async function getMeasurements(
   const device = request.query.get("device");
   
   // Grafanan time picker (ms)
-  const fromMsStr = request.query.get("from");
-  const toMsStr = request.query.get("to");
+  const fromMs = request.query.get("from");
+  const toMs = request.query.get("to");
 
   // Muunnetaan Cosmos _ts (sekunnit) -muotoon
-  const fromSec = fromMsStr ? Math.floor(Number(fromMsStr) / 1000) : undefined;
-  const toSec = toMsStr ? Math.floor(Number(toMsStr) / 1000) : undefined;
+  const fromTime = fromMs ? Number(fromMs) : undefined;
+  const toTime = toMs ? Number(toMs) : undefined;
 
   // Rakennetaan Cosmos DB query dashboardin valintojen mukaan
   let querySpec;
@@ -48,6 +48,9 @@ export async function getMeasurements(
       c.dust,
       c.wind_speed,
       c.rain,
+      c.unixTs,
+      c.time,
+      c.color,
       c._ts
     FROM c
     WHERE c.device = @device
@@ -58,17 +61,17 @@ export async function getMeasurements(
   ];
 
   // Aikarajaus jos from/to on annettu
-  if (fromSec !== undefined) {
-    query += ` AND c._ts >= @from`;
-    parameters.push({ name: "@from", value: fromSec });
+  if (fromTime !== undefined) {
+    query += ` AND c.unixTs >= @from`;
+    parameters.push({ name: "@from", value: fromTime });
   }
 
-  if (toSec !== undefined) {
-    query += ` AND c._ts <= @to`;
-    parameters.push({ name: "@to", value: toSec });
+  if (toTime !== undefined) {
+    query += ` AND c.unixTs <= @to`;
+    parameters.push({ name: "@to", value: toTime });
   }
 
-  query += ` ORDER BY c._ts DESC`;
+  query += ` ORDER BY c.unixTs DESC`;
   querySpec = { query, parameters };
 
 }  else if (mode === "Aika" && device) {
@@ -78,12 +81,14 @@ export async function getMeasurements(
       c.device,
       c.lat,
       c.lon,
-      c.ts,
+      c.unixTs,
       c.temperature,
       c.humidity,
       c.dust,
       c.wind_speed,
       c.rain,
+      c.time,
+      c.color,
       c._ts
     FROM c
     WHERE 1=1
@@ -91,18 +96,18 @@ export async function getMeasurements(
 
   const parameters: { name: string; value: any }[] = [];
 
-  if (fromSec !== undefined) {
-    query += ` AND c._ts >= @from`;
-    parameters.push({ name: "@from", value: fromSec });
+  if (fromTime !== undefined) {
+    query += ` AND c.unixTs >= @from`;
+    parameters.push({ name: "@from", value: fromTime });
   }
 
-  if (toSec !== undefined) {
-    query += ` AND c._ts <= @to`;
-    parameters.push({ name: "@to", value: toSec });
+  if (toTime !== undefined) {
+    query += ` AND c.unixTs <= @to`;
+    parameters.push({ name: "@to", value: toTime });
   }
 
  // Järjestetään aikaleiman mukaan laskevasti, jotta uusin data tulee ensin
-  query += ` ORDER BY c._ts DESC`;
+  query += ` ORDER BY c.unixTs DESC`;
   querySpec = { query, parameters };
 
 } else {
