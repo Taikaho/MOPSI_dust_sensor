@@ -1,11 +1,14 @@
 /*
-13.3.2026 MK - päivitetty 25.4.
+13.3.2026 MK - päivitetty 8.5.
 
 Lopullinen sensoriohjelma. 
-Toimii, mutta ei vielä valmis
+Toimii testikäyttöön - alun kysely vielä puuttuu
 Testattu vain Arduino IDE:llä
-Koodiin on päivitetty paikollaanolo 5 min 
-ja tunnin raja, jota ei ole vielä testattu
+Koodiin on päivitetty: 
+- liikematka, joka triggeröi mittauksen 100m
+- paikollaanolo 2 min ja 24 min (12*2min) aikaraja (muutetaan 5min/1h lopulliseen) 
+- gps:n luentaan laitettu rajaksi noin 1km, jota suurempaa muutosta ei hyväksytä
+- Lora-lähetyksen jälkeen ei ole viivettä: tutkitaan mittausten "sahalaitaisuus" erikseen. 
 
 Terminologiaa:
 - mittausarvo = yksittäinen pölyanturilta saatu PM10-lukuarvo
@@ -37,7 +40,7 @@ Terminologiaa:
 // TESTAUS
 bool gps_on = true;
 bool lora_on = true;
-// Hyviä arvoja: Kävely 50, fillari 150, auto (ehkä) 200-400
+// Hyviä testiarvoja: Kävely 50-100, fillari 100-200, auto 200-400
 const uint8_t GPS_DISTANCE = 100;
 
 // OHJELMALUUPPI
@@ -49,10 +52,10 @@ uint32_t loop_count = 1;
 // Aika edellisestä mittauksesta (x 100ms)
 uint16_t previous_count = 1;
 // Paikoillaanoloaika, jonka jälkeen tehdään mittaus ilman siirtymää
-// (1 = 100ms, 1800 = 3min, 3000 = 5min)
-const uint16_t STILL_LIMIT = 3000;
+// (1 = 100ms, 1200 = 2min, 3000 = 5min)
+const uint16_t STILL_LIMIT = 1200;
 // Laskee paikalla tehtyjä peräkkäisiä mittauksia
-uint16_t sleep_count = 0;
+uint8_t sleep_count = 0;
 // Aika, jonka kuluttua ei enää mitata paikoillaan
 const uint8_t SLEEP_LIMIT = 12;
 
@@ -192,7 +195,10 @@ void setup()
     for (int i=0; i<(payload_count*8); i++){
         Pr(payload[i], HEX);Pr("");
     }
+    payload_clear();
+    payload_count = 0;
     Prln();
+    Prln("Payload cleared!");
     Pr("\tlat: ");Pr(lat_new, 4);Pr("  lon: ");Prln(lon_new, 4);
     // Sammutetaan LED ja asetetaan hidas vilkku
     led_speed = 1;
@@ -282,6 +288,7 @@ void loop()  // ******************** LOOP **************************
                 }
                 // Nollataan datapaketti ja laskuri
                 payload_clear();
+                //delay(40000);
                 // Käynnistetään pölyanturi
                 //Prln("Dust ON");
                 //dust_start();
@@ -316,7 +323,7 @@ bool if_distance()
         Pr("\tlat: ");Pr(lat_new, 8);Pr("  lon: ");Prln(lon_new, 8);
         Pr("\tTime: ");Pr(minutes);Pr(":");Prln(seconds);
         // Jos asetusarvo ylittyy...
-        if (distance >= GPS_DISTANCE && distance < 10*GPS_DISTANCE){ 
+        if (distance >= GPS_DISTANCE){ 
             // ...tallennetaan mittauspaikka, johon etäisyyttä verrataan
             lat_old = lat_new;
             lon_old = lon_new;
@@ -399,7 +406,7 @@ void lora_send()                                                            // L
             lora_start();
             delay(1000);
         }  
-        if (send_count == 7){
+        if (send_count == 10){
             Prln("Lora failure - RESET");
             NVIC_SystemReset();
         } 
@@ -456,23 +463,35 @@ void payload_clear()
 void gps_measure()
 {
     // Funktio noutaa GPS-sirulta aika- ja paikkatiedot
-
+    // Aluksi luetaan arvo, sitten tarkistetaan, ettei muutos ole liian iso (GPS-virhe)
+    float lat_get = 0;
+    float lon_get = 0;
     // Tutkitaan, onko GPS:n sarjaportissa dataa
     while (Serial2.available() > 0) {
         // Luetaan dataa sarjaportista
         if (gps.encode(Serial2.read())) {
             // Kun paikkatieto on saatu luettua
             if (gps.location.isValid()) {
-                lat_new = gps.location.lat();
-                lon_new = gps.location.lng();
+                lat_get = gps.location.lat();
+                lon_get = gps.location.lng();
             } 
             if (gps.time.isValid()) {
                 hours = gps.time.hour();
                 minutes= gps.time.minute();
                 seconds = gps.time.second();
-                //value = gps.time.second();
             } 
         }
+    }
+    // Alussa lat_new = 0, lon_new = 0
+    if (lat_new == 0 || lon_new == 0){
+        lat_new = lat_get;
+        lon_new = lon_get;
+    }
+    // Myöhemmin tarkistetaan, ettei paikan muutos ole liian suuri (n.1,1km), syynä GPS:n virhe.
+    // 0.01° lat = 1,11km, 0.02° lon = 1,11km 60 leveysasteella.
+    else if (abs(lat_get-lat_old) < 0.01 && abs(lon_get-lon_old) < 0.02){
+        lat_new = lat_get;
+        lon_new = lon_get;
     }
 }
 
