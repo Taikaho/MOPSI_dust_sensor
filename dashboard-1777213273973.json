@@ -5,8 +5,8 @@
     "name": "mokzjjz",
     "namespace": "stacks-1559005",
     "uid": "46707222-f286-409c-9d7c-77cfd4a217ac",
-    "resourceVersion": "2048011454128324778",
-    "generation": 126,
+    "resourceVersion": "2053020663748232164",
+    "generation": 172,
     "creationTimestamp": "2026-03-16T16:09:36Z",
     "labels": {
       "grafana.app/deprecatedInternalID": "2452995449237504"
@@ -16,7 +16,7 @@
       "grafana.app/folder": "",
       "grafana.app/saved-from-ui": "Grafana Cloud",
       "grafana.app/updatedBy": "user:fffzrqubu6yv4c",
-      "grafana.app/updatedTimestamp": "2026-04-25T12:09:15Z"
+      "grafana.app/updatedTimestamp": "2026-05-09T07:54:04Z"
     }
   },
   "spec": {
@@ -49,7 +49,7 @@
         "spec": {
           "id": 1,
           "title": "Pölyarvot",
-          "description": "Harmaa rasti tarkoittaa pölyarvoa, johon on vaikuttanut yli 90% kosteus",
+          "description": "Harmaa rasti tarkoittaa pölyarvoa, johon on vaikuttanut yli 75% kosteus",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -73,7 +73,7 @@
                         "format": "node-graph-edges",
                         "global_query_id": "",
                         "parser": "backend",
-                        "root_selector": "\n$[\n \"${Laatu}\" = \"kaikki\"\n  or humidity < 90\n]\n",
+                        "root_selector": "$[\n \"${Laatu}\" = \"kaikki\"\n  or humidity < $number(\"${Laatu}\")\n]\n",
                         "source": "url",
                         "type": "json",
                         "url": "/api/getMeasurements?mode=${mode}&device=${device}&from=${__from}&to=${__to}",
@@ -103,7 +103,7 @@
                         "format": "table",
                         "global_query_id": "",
                         "parser": "backend",
-                        "root_selector": "\n$[\n  \"${Laatu}\" = \"kaikki\"\n  and humidity >= 90\n]\n",
+                        "root_selector": "$[\nhumidity >= 75 \nand humidity < $number(\"${Laatu}\")\n]\n\n",
                         "source": "url",
                         "type": "json",
                         "url": "/api/getMeasurements?mode=${mode}&device=${device}&from=${__from}&to=${__to}",
@@ -125,7 +125,7 @@
           "vizConfig": {
             "kind": "VizConfig",
             "group": "geomap",
-            "version": "13.1.0-24655759693",
+            "version": "13.1.0-25308208488",
             "spec": {
               "options": {
                 "basemap": {
@@ -260,11 +260,12 @@
                   "dashboardVariable": false,
                   "id": "fit",
                   "lastOnly": false,
-                  "lat": 64.789168,
+                  "lat": 0,
                   "layer": "Layer 1",
-                  "lon": 24.838344,
+                  "lon": 0,
                   "noRepeat": false,
                   "padding": 20,
+                  "shared": true,
                   "zoom": 15
                 }
               },
@@ -357,7 +358,7 @@
                         "id": "custom.hideFrom",
                         "value": {
                           "legend": false,
-                          "tooltip": false,
+                          "tooltip": true,
                           "viz": false
                         }
                       }
@@ -382,14 +383,15 @@
                   {
                     "matcher": {
                       "id": "byName",
-                      "options": "time"
+                      "scope": "series",
+                      "options": "A _ts"
                     },
                     "properties": [
                       {
                         "id": "custom.hideFrom",
                         "value": {
                           "legend": false,
-                          "tooltip": false,
+                          "tooltip": true,
                           "viz": false
                         }
                       }
@@ -453,27 +455,6 @@
                         "id": "unit"
                       }
                     ]
-                  },
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "scope": "series",
-                      "options": "color"
-                    },
-                    "properties": [
-                      {
-                        "id": "unit",
-                        "value": "conμgm3"
-                      },
-                      {
-                        "id": "custom.hideFrom",
-                        "value": {
-                          "legend": false,
-                          "tooltip": true,
-                          "viz": false
-                        }
-                      }
-                    ]
                   }
                 ]
               }
@@ -520,7 +501,7 @@
                         "format": "timeseries",
                         "global_query_id": "",
                         "parser": "backend",
-                        "root_selector": "$[\n \"${Laatu}\" = \"kaikki\"\n  or humidity <= 90\n]",
+                        "root_selector": "$[\n \"${Laatu}\" = \"kaikki\"\n  or humidity < $number(\"${Laatu}\")\n]",
                         "source": "url",
                         "type": "json",
                         "url": "/api/getMeasurements?mode=${mode}&device=${device}&from=${__from}&to=${__to}",
@@ -542,7 +523,7 @@
           "vizConfig": {
             "kind": "VizConfig",
             "group": "timeseries",
-            "version": "13.1.0-24655759693",
+            "version": "13.1.0-25308208488",
             "spec": {
               "options": {
                 "annotations": {
@@ -596,14 +577,17 @@
                       "tooltip": false,
                       "viz": false
                     },
-                    "insertNulls": false,
+                    "insertNulls": 1800000,
                     "lineInterpolation": "linear",
+                    "lineStyle": {
+                      "fill": "solid"
+                    },
                     "lineWidth": 1,
-                    "pointSize": 5,
+                    "pointSize": 3,
                     "scaleDistribution": {
                       "type": "linear"
                     },
-                    "showPoints": "auto",
+                    "showPoints": "always",
                     "showValues": false,
                     "spanNulls": false,
                     "stacking": {
@@ -648,7 +632,7 @@
                         "format": "table",
                         "global_query_id": "",
                         "parser": "backend",
-                        "root_selector": "$[\n \"${Laatu}\" = \"kaikki\"\n  or humidity <= 90\n]",
+                        "root_selector": "$[\n \"${Laatu}\" = \"kaikki\"\n  or humidity < $number(\"${Laatu}\")\n]",
                         "source": "url",
                         "type": "json",
                         "url": "/api/getMeasurements?mode=${mode}&device=${device}&from=${__from}&to=${__to}",
@@ -703,7 +687,7 @@
           "vizConfig": {
             "kind": "VizConfig",
             "group": "table",
-            "version": "13.1.0-24655759693",
+            "version": "13.1.0-25308208488",
             "spec": {
               "options": {
                 "cellHeight": "sm",
@@ -853,7 +837,7 @@
           "vizConfig": {
             "kind": "VizConfig",
             "group": "text",
-            "version": "13.1.0-24655759693",
+            "version": "13.1.0-25308208488",
             "spec": {
               "options": {
                 "code": {
@@ -883,7 +867,7 @@
             "spec": {
               "x": 0,
               "y": 0,
-              "width": 17,
+              "width": 24,
               "height": 13,
               "element": {
                 "kind": "ElementReference",
@@ -894,8 +878,21 @@
           {
             "kind": "GridLayoutItem",
             "spec": {
-              "x": 17,
-              "y": 0,
+              "x": 0,
+              "y": 13,
+              "width": 24,
+              "height": 14,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-2"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 27,
               "width": 7,
               "height": 3,
               "element": {
@@ -907,26 +904,13 @@
           {
             "kind": "GridLayoutItem",
             "spec": {
-              "x": 17,
-              "y": 3,
+              "x": 0,
+              "y": 30,
               "width": 7,
               "height": 22,
               "element": {
                 "kind": "ElementReference",
                 "name": "panel-3"
-              }
-            }
-          },
-          {
-            "kind": "GridLayoutItem",
-            "spec": {
-              "x": 0,
-              "y": 13,
-              "width": 17,
-              "height": 12,
-              "element": {
-                "kind": "ElementReference",
-                "name": "panel-2"
               }
             }
           }
@@ -939,7 +923,7 @@
     "tags": [],
     "timeSettings": {
       "timezone": "browser",
-      "from": "now-30d",
+      "from": "now-7d",
       "to": "now",
       "autoRefresh": "",
       "autoRefreshIntervals": [
@@ -982,8 +966,8 @@
         "spec": {
           "name": "device",
           "current": {
-            "text": "8CF957200007DD95",
-            "value": "8CF957200007DD95"
+            "text": "8CF9572000079ABF",
+            "value": "8CF9572000079ABF"
           },
           "label": "Laite",
           "hide": "dontHide",
@@ -1032,10 +1016,10 @@
         "kind": "CustomVariable",
         "spec": {
           "name": "Laatu",
-          "query": "kaikki, suodatettu (RH < 90%)",
+          "query": "kaikki : 100,\nsuodata (RH < 95%) : 95 , \nsuodata (RH < 90%) : 90, \nsuodata (RH < 85%) : 85, \nsuodata (RH < 80%) : 80, \nsuodata (RH < 75%) : 75",
           "current": {
             "text": "kaikki",
-            "value": "kaikki"
+            "value": "100"
           },
           "options": [],
           "multi": false,
