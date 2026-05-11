@@ -1,19 +1,13 @@
 /*
-13.3.2026 MK - päivitetty 8.5.
+13.3.2026 MK - päivitetty 11.5.
 
 Lopullinen sensoriohjelma. 
-Toimii testikäyttöön - alun kysely vielä puuttuu
 Testattu vain Arduino IDE:llä
 Koodiin on päivitetty: 
-- liikematka, joka triggeröi mittauksen 100m
-- paikollaanolo 2 min ja 24 min (12*2min) aikaraja (muutetaan 5min/1h lopulliseen) 
+- liikematka, joka triggeröi mittauksen 100m - muuta tarviitaessa
+- paikollaanolo 5 min ja 60 min (12*5min) aikarajat - muuta tarvittaessa.
 - gps:n luentaan laitettu rajaksi noin 1km, jota suurempaa muutosta ei hyväksytä
-- Lora-lähetyksen jälkeen ei ole viivettä: tutkitaan mittausten "sahalaitaisuus" erikseen. 
-
-Terminologiaa:
-- mittausarvo = yksittäinen pölyanturilta saatu PM10-lukuarvo
-- mittaus = 10 mittausarvon keskiarvo + aika + paikkatieto + kosteusarvo
-- datapaketti = lähetyspaketti, jossa 6 kpl mittaksia
+- Lora-lähetys voi epäonnistua. Koodi yrittää initialisoida radion ,jos näin tapahtuu
 */
 
 // ASETUKSET
@@ -36,12 +30,27 @@ Terminologiaa:
 #include <TinyGPS++.h>
 #include <SAMDTimerInterrupt.h>
 
-// GLOBAALIT MUUTTUJAT JA FUNKTIOT
-// TESTAUS
+//############################################
+// ***********  KÄYTTÄJÄN ASETUKSET **********
+// Muuta tarvittaessa, älä alita tai ylitä raja-arvoja
+
+// Pölymittausten välimatka, oletusarvo 100 m, rajat 50...1000 m
+// Hyviä testiarvoja: Kävely 50-100, fillari 100-200, auto 200-400
+const uint16_t GPS_DISTANCE = 100;
+// Paikoillaanoloaika, jonka jälkeen tehdään mittaus ilman siirtymää
+// oletusarvo 3000, rajat 600...12000, (1 = 100ms, 1200 = 2min, 3000 = 5min)
+const uint16_t STILL_LIMIT = 1200;
+// Mittausmäärä, jonka kuluttua ei enää mitata paikoillaan, 
+// oletusarvo 12, rajat 0...24
+const uint8_t SLEEP_LIMIT = 12;
+
+// TESTAUS ilman Loraa ja GPS:ää
 bool gps_on = true;
 bool lora_on = true;
-// Hyviä testiarvoja: Kävely 50-100, fillari 100-200, auto 200-400
-const uint8_t GPS_DISTANCE = 100;
+// *******************************************
+//############################################
+
+// GLOBAALIT MUUTTUJAT JA FUNKTIOT
 
 // OHJELMALUUPPI
 // Ohjelmaluupin viive (100 ms), jolla säädetään mittaustaajuutta
@@ -51,13 +60,8 @@ const uint8_t LOOP_DELAY = 100;
 uint32_t loop_count = 1;
 // Aika edellisestä mittauksesta (x 100ms)
 uint16_t previous_count = 1;
-// Paikoillaanoloaika, jonka jälkeen tehdään mittaus ilman siirtymää
-// (1 = 100ms, 1200 = 2min, 3000 = 5min)
-const uint16_t STILL_LIMIT = 1200;
 // Laskee paikalla tehtyjä peräkkäisiä mittauksia
-uint8_t sleep_count = 0;
-// Aika, jonka kuluttua ei enää mitata paikoillaan
-const uint8_t SLEEP_LIMIT = 12;
+uint16_t sleep_count = 0;
 
 // LORA + Payload
 // lähetyspuskuri 
@@ -139,25 +143,24 @@ void setup()
     Wire.begin();
     delay(5000);
 
-    // Alustetaan Lora-radio
-    if (lora_on){                       // poista if lopullisesta
-        lora_start();
-    }
- 
     // INITIALISOINTI
     Prln("Initialisointi");
     // Käynnistetaan 100% led initialisoinnin ajaksi
     led_speed = 0;
-    // Käynnistetään pölyanturi measurement moodiin
-    // Usea "buuttaus" alussa auttaa asettamaan pölyarvot oikealle tasolle
-    Pr("Pölyanturi odottaa ..");
-    for (int i=0; i<3; i++){
-        dust_start();
-        Pr(".");delay(1000);
-        dust_stop();
-        Pr(".");delay(1000);
+
+    // Alustetaan Lora-radio
+    if (lora_on){                       // poista if lopullisesta
+        lora_start();
     }
+
+    // Käynnistetään pölyanturi measurement moodiin
+    Prln("Pölyanturi odottaa ..");
     dust_start();
+    // Mitataan 6. ensimmäistä pölyn mittausarvoa (testi)
+    for (int i=0; i<6; i++){
+        dust_measure();     
+        delay(1000);
+    }
     Prln("Dust OK!");
 
     // Odotetaan GPS-yhteyttä
@@ -175,31 +178,6 @@ void setup()
     Prln("GPS OK!");
     delay(1000);
 
-    // 1. Pölymittaus
-    // Mitataan 10. ensimmäistä pölyn mittausarvoa ja tulostetaan ne - tulostus dust_measure()-funktiossa
-    for (int i=0; i<6; i++){
-        dust_measure();      
-        delay(1000);
-    }
-    // Päivitetään aloituspaikka
-    gps_measure();
-    Pr("Aloituspaikka: ");Pr(lat_new, 6);Pr("  lon: ");Prln(lon_new, 6);
-
-    // Lasketaan ja tulostetaan 1. mittaus (keskiarvo)
-    Pr("\t");Pr("pölynmittaus: pölyarvojen keskiarvo: ");Prln(dust_mean());
-    // Lisätään mittaus datapakettiin
-
-    payload_add();                                                      // Poista? 
-    // Tulostetaan datapaketti
-    Pr("\t");Pr(payload_count);Pr(". payload: ");
-    for (int i=0; i<(payload_count*8); i++){
-        Pr(payload[i], HEX);Pr("");
-    }
-    payload_clear();
-    payload_count = 0;
-    Prln();
-    Prln("Payload cleared!");
-    Pr("\tlat: ");Pr(lat_new, 4);Pr("  lon: ");Prln(lon_new, 4);
     // Sammutetaan LED ja asetetaan hidas vilkku
     led_speed = 1;
 }
@@ -217,21 +195,19 @@ void loop()  // ******************** LOOP **************************
      * a) Jos etäisyys edelliseen mittauseen on riittävän suuri, GPS triggeröi mittauksen. 
      * b) Jos GPS-arvo ei muutu (laite paikoillaan) niin ajastin triggeröi mittauksen 5 min välein
      * -  Jos laite on ollut paikoillaan 1 tunnin, niin se ei enää mittaa ajan perusteella, 
-     *    vaan odottaa GPS:n triggeröintiä ei liikkeelle lähtöä.   
+     *    vaan odottaa GPS:n triggeröintiä, eli liikkeelle lähtöä.   
      * 3. Kun GPS tai aikamääritys triggeröi:
      * -  LED vilkkuu nopeasti 6 sekuntia
      * -  Lasketaan 6 viimeisimmän pölyarvon keskiarvo, suurin ja pienin poistaen
      * -  Tallennetaan mittausaika ja -paikka
      * -  Luetaan ja tallennetaan kosteusarvo
-     * -  Muodostetaan em. tiedoista 8 tavun kokoinen mittaus-tieto payloadiin
+     * -  Muodostetaan em. tiedoista 8 tavun kokoinen mittaustieto payloadiin
      * 4. Kun on tehty yhteensä 6 mittausta, aktivoituu Lora-radio:
      * -  LED palaa jatkuvasti
      * a) Payload (6 mittausta) lähetetään Netmoreen
      * -  Nollataan payload
      * -  Laite ei mittaa mitään lähetyksen aikana.
      * b) Jos Payloadin lähetys ei onnistu (3 yritystä), Lora initialisoidaan uudelleen
-     * c) Jos uudelleeninitialisointi ei auta, laite restoidaan ja sen toiminta alkaa alusta,  
-     *    ja kaikki aiemmat tiedot menetetään.
      * 5. Palataan kohtaan 2, eli laite on mittausvalmis  
     */
 
@@ -246,23 +222,22 @@ void loop()  // ******************** LOOP **************************
         // - jos paikallaanoloaika on täynnä (5 min / 3000 loop_countia), mutta
         //   ei ole kulunut tuntia paikoillaan (12 mittausta / 12 sleep_countia)
         if(if_distance() || previous_count >= STILL_LIMIT){
-            // Nollataan edellinen mittaus
+            // Nollataan edellisen mittauksen laskuri
             previous_count = 0;
             // Kasvatetaan sleep_count - if_distance()==true nollaa
             sleep_count++;
-            // if (sleep_count == 15)               //debugging
-            //    sleep_count = 0;
-            // Ei mittaa, jos sleep_count > 10
+            // Ei luoda mittausta, jos sleep_count on liian iso. 
             Pr("Sleep_count: ");Prln(sleep_count);
-            if (sleep_count >= SLEEP_LIMIT)
+            if (sleep_count > SLEEP_LIMIT)
                 goto Break;                         // Poistuu ylemmän if-lauseen koodista
+            // ...muutoin luodaan
             // Asetetaan nopea vilkku 10s ajaksi
             led_speed = 2;
-            // Lisätään uusi mittaus datapaketiiin
+            // Lisätään uusi mittaus payloadiin
             payload_add();
             // Tulostetaan pölynmittaus
             Pr("\t");Pr("pölynmittaus: pölyarvojen keskiarvo: ");Prln(dust_mean());
-            // Lasketaan ja tulostetaan datapaketti
+            // Lasketaan ja tulostetaan payload
             Pr("\t");Pr(payload_count);Pr(". payload: ");
             for (int i=0; i<(payload_count*8); i++){
                 Pr(payload[i], HEX);Pr("");
@@ -270,14 +245,10 @@ void loop()  // ******************** LOOP **************************
             Prln();
             Pr("\tlat: ");Pr(lat_new, 4);Pr("  lon: ");Prln(lon_new, 4);
             
-            // Päätetään lähetetäänkö payload
-            // Osio ajetaan, kun 6 mittausta kasassa
+            // Päätetään lähetetäänkö payload, vasta kun 6 mittausta tehtynä
             if (payload_count == 6){
                 // Asetetaan LED päälle
                 led_speed = 0;
-                // Sammutetaan pölyanturi
-                //Prln("Dust OFF");
-                //dust_stop();
                 // Lähetetään datapaketti
                 Prln("Lora lähettää...");
                 if (lora_on)                            // poista if lopullisesta versiosta
@@ -288,10 +259,6 @@ void loop()  // ******************** LOOP **************************
                 }
                 // Nollataan datapaketti ja laskuri
                 payload_clear();
-                //delay(40000);
-                // Käynnistetään pölyanturi
-                //Prln("Dust ON");
-                //dust_start();
                 // Sammutetaan LED ja asetetaan hidas vilkku
                 led_speed = 1;
             }
@@ -317,8 +284,7 @@ bool if_distance()
         int lat_dif = abs(lat_old - lat_new)*60*1852;
         int lon_dif = abs(lon_old - lon_new)*60*1852*cos(lat_new*PI/180);
         int distance = sqrt(lat_dif*lat_dif + lon_dif*lon_dif);
-        //Pr("Latitudi: "); Prln(lat_new, 7); 
-        //Pr("Longitudi: "); Prln(lon_new, 7); 
+        // debug
         Pr("\tDistance: "); Pr(distance);Pr("m, previous_count: ");Prln(previous_count);
         Pr("\tlat: ");Pr(lat_new, 8);Pr("  lon: ");Prln(lon_new, 8);
         Pr("\tTime: ");Pr(minutes);Pr(":");Prln(seconds);
@@ -342,7 +308,7 @@ bool if_distance()
 
 void led_timer(){              
     // Timerin toiminta:
-    // Tämä funktio ajetan aikakeskeytyksellä joka 200. millisekunti
+    // Tämä funktio ajetaan aikakeskeytyksellä joka 200. millisekunti
     // Case 0 = LED päällä, case 1 = hidas vilkku, case 2 = nopea vilkku 6s ajan.
     switch (led_speed){
         case 0:
@@ -383,13 +349,13 @@ void lora_start()
     while(!lora.setOTAAJoin(JOIN));
 }
 
-void lora_send()                                                            // Lisää aikakatkaisu ??
+void lora_send()                                                            
 {
     // Funktio lähettää datapaketin Lora-radiolla
     // Se odottaa vahvistusta lähetyksen onnistumisesta
     // Lähetyksen timeout on 5 sekuntia
     // Jos 3 yritystä epäonnistuu, Lora initialisoidaan uudelleen
-    // Jos 2 initialisointia epäonnistuu, laite buutataan kokonaan
+    // Jos 3 initialisointia epäonnistuu, laite buutataan kokonaan
     bool send_ok = false;
     uint8_t send_count = 0;
     while (send_ok == false){
