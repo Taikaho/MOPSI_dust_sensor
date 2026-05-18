@@ -1,9 +1,11 @@
 /*
-13.3.2026 MK - päivitetty 11.5.
+13.3.2026 MK - päivitetty 18.5.
 
 Lopullinen sensoriohjelma. 
 Testattu vain Arduino IDE:llä
 Koodiin on päivitetty: 
+- muutettu max. liikematka n. 11km 
+---
 - liikematka, joka triggeröi mittauksen 100m - muuta tarviitaessa
 - paikollaanolo 5 min ja 60 min (12*5min) aikarajat - muuta tarvittaessa.
 - gps:n luentaan laitettu rajaksi noin 1km, jota suurempaa muutosta ei hyväksytä
@@ -454,8 +456,8 @@ void gps_measure()
         lon_new = lon_get;
     }
     // Myöhemmin tarkistetaan, ettei paikan muutos ole liian suuri (n.1,1km), syynä GPS:n virhe.
-    // 0.01° lat = 1,11km, 0.02° lon = 1,11km 60 leveysasteella.
-    else if (abs(lat_get-lat_old) < 0.01 && abs(lon_get-lon_old) < 0.02){
+    // 0.1° lat = 11,1km, 0.2° lon = 11,1km 60 leveysasteella.
+    else if (abs(lat_get-lat_old) < 0.1 && abs(lon_get-lon_old) < 0.2){
         lat_new = lat_get;
         lon_new = lon_get;
     }
