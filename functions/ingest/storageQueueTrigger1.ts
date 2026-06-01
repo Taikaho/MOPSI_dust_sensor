@@ -1,3 +1,10 @@
+/* Azure Funktio, joka toimii Storage Queue -triggerinä.
+   Funktio kuuntelee "mopsi-decoded-and-riched-data" -jonoon saapuvia viestejä,
+   muuntaa viestin tarvittaessa JSON-muotoon, tarkistaa pakollisten kenttien
+   (mopsi, device ja unixTs) olemassaolon, ja lisää dokumentille yksilöllisen id:n.
+   Muutoin viesti tallennetaan sellaisenaan Cosmos DB -tietokantaan. */
+
+
 import { app, InvocationContext } from "@azure/functions";
 import { CosmosClient } from "@azure/cosmos"; 
 import crypto from "crypto";
@@ -16,15 +23,22 @@ const COSMOS_CONN = requireEnv("COSMOS_CONN");
 const DB_NAME = requireEnv("COSMOS_DB");
 const CONTAINER_NAME = requireEnv("COSMOS_CONTAINER");
 
-// luodaan CosmosClient ja määritetään tietokanta ja kontti, johon dokumentit tallennetaan
+/* Cosmos client ja viittaus tietokantaan ja konttiin, johon mittaustiedot tallennetaan.
+   CosmosClient luodaan COSMOS_CONN -yhteysmerkkijonolla, joka on määritetty ympäristömuuttujissa.
+   client.database(DB_NAME) hakee viittauksen tietokantaan, jonka nimi on DB_NAME.
+   .container(CONTAINER_NAME) hakee viittauksen konttiin, jonka nimi on CONTAINER_NAME. 
+   Näitä käytetään myöhemmin mittaustietojen hakemiseen Cosmos DB:stä. */
 const client = new CosmosClient(COSMOS_CONN);
 
 /*  Haetaan viittaus tietokantaan ja konttiin
     Jos ne ovat undefined, tämä kaatuu käynnistyksessä. Varmista että ympäristömuuttujat on määritetty oikein. */
 const container = client.database(DB_NAME).container(CONTAINER_NAME);
 
-/* Queue trigger -handler
-   queueItem: "any" koska Azure voi antaa stringin tai jo parsitun objektin asetuksista riippuen */
+/* Funktio, joka toimii Storage Queue -triggerinä.
+   Funktio kuuntelee "mopsi-decoded-and-riched-data" -jonoon saapuvia viestejä,
+   muuntaa viestin tarvittaessa JSON-muotoon, tarkistaa pakollisten kenttien
+   (mopsi, device ja unixTs) olemassaolon, ja lisää dokumentille yksilöllisen id:n.
+   Muutoin viesti tallennetaan sellaisenaan Cosmos DB -tietokantaan.  */
 async function storageQueueTrigger1(
         queueItem: any, 
         context: InvocationContext
@@ -69,7 +83,7 @@ async function storageQueueTrigger1(
 
 } 
 
-/* Määritellään Azure Function, joka suoritetaan, kun uusi viesti saapuu "mopsi-decoded-and-riched-data" -jonoon.
+/* Määritellään Azure Funktio, joka suoritetaan, kun uusi viesti saapuu "mopsi-decoded-and-riched-data" -jonoon.
    Funktio käyttää "AZURE_STORAGE_CONNECTION"-nimistä ympäristöasetusta, joka sisältää Azure Storage -tilin 
    yhteysmerkkijonon, ja kutsuu storageQueueTrigger1-handleria jokaiselle saapuvalle viestille. */
 
