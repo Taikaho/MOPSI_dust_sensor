@@ -2,15 +2,11 @@ import { app, HttpRequest, output, InvocationContext } from "@azure/functions";
 
 // MongoDB:n vaatimaa otsikkoa varten
 const PROJECT_ID = 1
-// Tallennetaan data listaan, josta voidaan tarkistaa, että netmoresta tulleet mittaukset eivät tule moneen kertaan
+// Luodaan lista aikaisemmista payloadeista, jotta voidaan estää Netmoren mmahdollisesti useaan kertaan lähetety samat viestit.
 const payloadList: any[] = [];
-//const MAX_PAYLOAD_LIST_SIZE = 1000; // raja, jonka jälkeen vanhimmat merkinnät ajetaan pois
-// Tyhjennetään lista 5 minuutin välein, jotta muisti ei kasva rajattomasti
+// Tyhjennetään lista 5 minuutin välein.
 setInterval(() => { payloadList.length = 0; }, 5 * 60 * 1000);
-
-// Set parhaillaan käsittelyssä olevista payloadeista. Estää race conditionin, jossa Netmoren
-// toinen samanlainen viesti ehtisi käsittelyyn ennen kuin ensimmäinen ehtii merkitä payloadin
-// payloadList-tauluun (mikä tapahtuu vasta queue-pushin jälkeen).
+// Luodaan joukko (sisäänrakennettu hajautus-taulukko --> nopea haku), joka pitää sisällään käsittelyssä olevat payloadit.
 const inProcess = new Set<string>();
 
 // Laitekohtainen sääcache. Avaimena devEui, arvona säädata ja hakuhetki millisekunteina.
@@ -18,18 +14,17 @@ const inProcess = new Set<string>();
 const weatherCache = new Map<string, { weather: any, fetchedAt: number }>();
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minuuttia
 
-// Queue-output binding
 const outQueue = output.storageQueue({
   queueName: "mopsi-decoded-and-riched-data",   // luo/valitse jonon nimi
   connection: "AzureWebJobsStorage",    // käyttää local.settings.json / Azure App Settings
 });
 
-// Funktio, joka vastaanottaa Netmoren hexapayloadin, purkaa siitä Mopsi-mittaukset, 
+// Funktio, joka vastaanottaa Netmoren hexapayloadin, purkaa siitä laitteen-mittaukset, 
 // hakee Open-Meteosta säätiedot ja yhdistää kaiken "enriched" dataksi, 
-// joka lopulta tallennetaan MongoDB:hen Azuren queue:n kautta.
+// Lopulta data tallennetaan MongoDB:hen Azuren queue:n kautta.
 async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: InvocationContext) {
 
-  // Luetaan HTTP-pyynnön body merkkijonona. Netmore lähettää JSON-datan, joka parsitaan seuraavalla rivillä.
+  // Luetaan HTTP-pyynnön body merkkijonona. 
   const rawBody = await req.text();
 
   // Parsitaan merkkijono JSON:ksi.
@@ -48,19 +43,16 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   const payload = msg?.payload_hex ?? "payloadia_ei_saatu";
 
   // Tehdään tarkistus, onko sama payload tullut jo aiemmin tai parhaillaan käsittelyssä.
-  // Tämä estää päällekkäiset mittaukset, jos Netmore lähettää saman viestin uudestaan.
-  // dedupeKey yhdistää devEUI:n ja payloadin yhdeksi merkkijonoksi vertailua varten.
-  const dedupeKey = `${devEui}:${payload}`;
+  // doubleCheckKey yhdistää devEUI:n ja payloadin yhdeksi merkkijonoksi vertailua varten.
+  const doubleCheckKey = `${devEui}:${payload}`;
   context.log(`Tarkistetaan payload: DevEUI=${devEui}, payload=${payload}`);
   // .some() käy listan läpi ja palauttaa true, jos löytyy vastaavuus. (item) => on nuolifunktio, joka ohjaa alkion vertailuun.
-  if (inProcess.has(dedupeKey) || payloadList.some((item) => item.devEui === devEui && item.payload === payload)) {
+  if (inProcess.has(doubleCheckKey) || payloadList.some((item) => item.devEui === devEui && item.payload === payload)) {
     context.log("Payload on jo käsitelty tai parhaillaan käsittelyssä");
     return { status: 200, body: "Payload on jo käsitelty tai parhaillaan käsittelyssä" };
   }
-  // Merkitään payload käsittelyyn HETI ennen kuin alkaa async-työ. Tarkistus + add tapahtuu
-  // atomisesti yhden event loop -tikin sisällä (ei await:ia välissä), joten samanaikainen
-  // duplikaatti näkee tämän merkinnän ja palaa heti.
-  inProcess.add(dedupeKey);
+  // Merkitään payload käsittelyyn.
+  inProcess.add(doubleCheckKey);
 
   try {
     // Payload sisältää 6 peräkkäistä 8-tavuista mittausta (48 tavua = 96 hex-merkkiä).
@@ -72,24 +64,19 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       sections.push(payload.slice(i * SECTION_SIZE, i * SECTION_SIZE + SECTION_SIZE));
     }
 
-    // Päivämäärä otetaan Netmoren aikaleimasta kerran — sama kaikille yhden viestin mittauksille.
-    // Jos aikaleimaa ei ole, käytetään nykyhetkeä Date() moduulista.
+    // Päivämäärä otetaan payloadin aikaleimasta.
+    // Jos operaattorin aikaleimaa ei ole, käytetään nykyhetkeä Date() moduulista.
     const date = (msg?.Time ?? new Date().toISOString()).slice(0, 10); // YYYY-MM-DD
 
-    // Ensimmäinen mittaus määrittää ajankohdan ja sijainnin säähakua varten.
-    let firstLoc: { lat: number, lon: number };
-    try {
-      firstLoc = getLocationFromPayload(sections[0]);
-    } catch {
-      context.log("Ensimmäisen mittauksen sijainnin purku epäonnistui");
-      return { status: 400, body: "Virheellinen payload" };
-    }
+    // Ensimmäinen mittaus määrittää ajan säähakua varten. Sijainti puretaan vasta cache-tarkistuksen jälkeen, jos sitä tarvitaan.
     const firstTime = getTimeFromPayload(sections[0]);
     if (firstTime === null) {
       context.log("Ensimmäisen mittauksen ajan purku epäonnistui");
       return { status: 400, body: "Virheellinen payload" };
     }
-    // Tarkistetaan ensin laitekohtainen sääcache. Jos edellisestä hausta on alle 15 min, käytetään cachen tietoja eikä kutsuta Open-Meteoa ollenkaan.
+
+    // Tarkistetaan ensin laitekohtainen sääcache. 
+    // Jos edellisestä hausta on alle 15 min, käytetään cachen tietoja eikä kutsuta Open-Meteoa ollenkaan.
     let weather: any = null;
     const cached = weatherCache.get(devEui);
     const now = Date.now();
@@ -98,10 +85,19 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       const ageSeconds = Math.floor((now - cached.fetchedAt) / 1000); // lasketaan cachen ikä sekunteina. Tämä on vain loggausta varten
       context.log(`Käytetään cachen säätietoja laitteelle ${devEui} (ikä ${ageSeconds}s)`);
     } else {
+      // Cache miss: tarvitaan ensimmäisen mittauksen sijainti URL:n rakentamista varten.
+      let firstLoc: { lat: number, lon: number };
+      try {
+        firstLoc = getLocationFromPayload(sections[0]);
+      } catch {
+        context.log("Ensimmäisen mittauksen sijainnin purku epäonnistui");
+        return { status: 400, body: "Virheellinen payload" };
+      }
+
       // Muodostetaan aikaleima 15 minuutin tarkkuudella, joka on Open-Meteon minutely_15 vaatimuksena.
       const [fh, fm] = firstTime.split(':').map(Number);
       const payloadHour = String(fh).padStart(2, '0'); // padStart lisää tarvittaessa etunollan, jotta saadaan aina 2 numeroa
-      const roundedMin = String(Math.floor(fm / 15) * 15).padStart(2, '0'); // pyöristetään alas lähimpään 15 min. Muuten open meteo antaa virheen
+      const roundedMin = String(Math.floor(fm / 15) * 15).padStart(2, '0'); // pyöristetään alas lähimpään 15 min.
       const isoMinute = `${date}T${payloadHour}:${roundedMin}`; // YYYY-MM-DDTHH:MM muoto
 
       // Muodostetaan Open-Meteo apin URL.
@@ -114,7 +110,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
         `&start_minutely_15=${isoMinute}` +
         `&end_minutely_15=${isoMinute}`;
 
-      // Cache on vanhentunut tai sitä ei ole. Lähetetään URL-pyyntö sääpalveluun, yritetään enintään 3 kertaa.
+      // Jos cache on vanhentunut tai sitä ei ole. Lähetetään URL-pyyntö sääpalveluun, yritetään enintään 3 kertaa.
       // Jos kaikki yritykset epäonnistuvat, weather jää null:ksi ja sääkentät tallennetaan null-arvoina.
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
@@ -129,7 +125,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
             context.log(`Weather API virhe (yritys ${attempt}): ${response.status} ${response.statusText}`);
             continue;
           }
-          // response.json palauttaa asynkronisesti objektin, joka sisältää pyydetyt säätiedot.
+
           const json = await response.json();
           // Katsotaan, että saatiin weather-objekti
           if (!json.minutely_15 || typeof json.minutely_15 !== 'object') {
@@ -145,14 +141,14 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       if (weather === null) {
         context.log("Säätiedot tallennettiin null-arvoilla, koska API ei vastannut kolmella yrityksellä");
       } else {
-        // Tallennetaan onnistunut haku laitekohtaiseen cacheen, jotta seuraavat samalta laitteelta tulevat mittaukset voivat käyttää sitä 15 minuuttia.
+        // Tallennetaan onnistunut haku laitekohtaiseen cacheen.
         weatherCache.set(devEui, { weather, fetchedAt: Date.now() });
         context.log(`Säätiedot haettiin ja tallennettiin cacheen laitteelle ${devEui}`);
       }
     }
 
     // Käydään seuraavaksi jokainen mittaus läpi ja rakennetaan enriched-lista.
-    const enrichedDataList: object[] = []; // <---- TODO: määrittele tarkemmin kentät ja tyypit, joka vastaa MongoDB:n rakennetta. Se on vähän niin kuin ts:n idea. Nyt mitkä vain tyypit pääsevät läpi
+    const enrichedDataList: object[] = []; 
 
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
@@ -174,7 +170,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
         const result = getTimeFromPayload(section);
         if (result === null) throw new Error("null");
         // Päivämäärä + aika yhdistetään ISO-muotoon ja muunnetaan Unix-ajaksi millisekunteina.
-        // Sensori tallentaa UTC-aikaa, joten käytetään Z-suffiksia ja saadaan oikea unixTs.
+        // Sensori tallentaa UTC-aikaa, joten tehdään muunnos unixiksi.
         const utcDate = new Date(`${date}T${result}Z`);
         unixTime = utcDate.getTime();
         // Muodostetaan luettava aikaleima Suomen aikaan muunnettuna (DD-MM-YYYY HH:MM:SS)
@@ -188,11 +184,18 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
           second: '2-digit',
           hour12: false
         }).formatToParts(utcDate);
-        const getPart = (type: string) => parts.find(p => p.type === type)?.value ?? '';
-        time = `${getPart('day')}-${getPart('month')}-${getPart('year')} ${getPart('hour')}:${getPart('minute')}:${getPart('second')}`;
+        // Kerätään formatToParts:n palauttamat osat Map-rakenteeseen.
+        const partsMap = new Map(parts.map(p => [p.type, p.value]));
+        const day    = partsMap.get('day')    ?? '';
+        const month  = partsMap.get('month')  ?? '';
+        const year   = partsMap.get('year')   ?? '';
+        const hour   = partsMap.get('hour')   ?? '';
+        const minute = partsMap.get('minute') ?? '';
+        const second = partsMap.get('second') ?? '';
+        time = `${day}-${month}-${year} ${hour}:${minute}:${second}`;
       } catch {
-        context.log(`Mittauksen ${i}: ajan purku epäonnistui, ohitetaan`);
-        continue;
+          context.log(`Mittauksen ${i}: ajan purku epäonnistui, ohitetaan`);
+          continue;
       }
 
       // Haetaan pöly payloadista
@@ -250,9 +253,6 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     }
 
     payloadList.push({ devEui, payload }); // <-- Lisätään uusi payload listaan objektina vasta onnistuneen queue-pushin jälkeen
-    //  if (payloadList.length > MAX_PAYLOAD_LIST_SIZE) {
-    //  payloadList.shift(); // Poistaa vanhimman alkion listanalusta
-    //}
 
     return {
       status: 200,
@@ -261,7 +261,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
   } finally {
     // Poistetaan inProcess-merkintä aina, onnistuipa käsittely tai ei. Näin Netmoren retry voi tulla
     // uudelleen käsittelyyn, jos esim. queue-push epäonnistui tai payload-purku heitti virheen.
-    inProcess.delete(dedupeKey);
+    inProcess.delete(doubleCheckKey);
   }
 }
 
