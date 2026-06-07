@@ -1,11 +1,17 @@
+/*
+TIES4571-kurssin projektiin kuuluva Azure-funktio, joka vastaanottaa Netmoren kautta tulevan mobiilin pölysensorin datan, 
+purkaa siitä mittaustiedot, hakee Open-Meteosta säätiedot ja yhdistää kaiken datan JSON-muotoon. Lopulta data lähetetään 
+MongoDB:hen Azuren queue:n kautta. Koodin on laatinut Toni Taikina-aho - 2026
+*/
+
 import { app, HttpRequest, output, InvocationContext } from "@azure/functions";
 
 // MongoDB:n vaatimaa otsikkoa varten
 const PROJECT_ID = 1
 // Luodaan lista aikaisemmista payloadeista, jotta voidaan estää Netmoren mmahdollisesti useaan kertaan lähetety samat viestit.
 const payloadList: any[] = [];
-// Tyhjennetään lista 5 minuutin välein.
-setInterval(() => { payloadList.length = 0; }, 5 * 60 * 1000);
+// Tyhjennetään lista 10 minuutin välein.
+setInterval(() => { payloadList.length = 0; }, 10 * 60 * 1000);
 // Luodaan joukko (sisäänrakennettu hajautus-taulukko --> nopea haku), joka pitää sisällään käsittelyssä olevat payloadit.
 const inProcess = new Set<string>();
 
@@ -36,7 +42,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     return { status: 400, body: "JSON-parsiminen epäonnistui" }; 
   }
 
-  // Netmore lähettää objektin { DevEUI_uplink: { DevEUI: string, payload_hex: string } }
+  // Netmore lähettää objektin { DevEUI_uplink: { DevEUI: string, payload_hex: string }... }
   // Tallennetaan devEUI ja payload omiin muuttujiinsa.
   const msg = parsed.DevEUI_uplink;
   const devEui = msg?.DevEUI ?? "DevEui_ei_ole_tiedossa";
@@ -68,7 +74,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
     // Jos operaattorin aikaleimaa ei ole, käytetään nykyhetkeä Date() moduulista.
     const date = (msg?.Time ?? new Date().toISOString()).slice(0, 10); // YYYY-MM-DD
 
-    // Ensimmäinen mittaus määrittää ajan säähakua varten. Sijainti puretaan vasta cache-tarkistuksen jälkeen, jos sitä tarvitaan.
+    // Ensimmäinen mittaus määrittää ajan säähakua varten. 
     const firstTime = getTimeFromPayload(sections[0]);
     if (firstTime === null) {
       context.log("Ensimmäisen mittauksen ajan purku epäonnistui");
@@ -85,7 +91,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       const ageSeconds = Math.floor((now - cached.fetchedAt) / 1000); // lasketaan cachen ikä sekunteina. Tämä on vain loggausta varten
       context.log(`Käytetään cachen säätietoja laitteelle ${devEui} (ikä ${ageSeconds}s)`);
     } else {
-      // Cache miss: tarvitaan ensimmäisen mittauksen sijainti URL:n rakentamista varten.
+      // Cache vanhentunut: tarvitaan ensimmäisen mittauksen sijainti URL:n rakentamista varten.
       let firstLoc: { lat: number, lon: number };
       try {
         firstLoc = getLocationFromPayload(sections[0]);
@@ -110,7 +116,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
         `&start_minutely_15=${isoMinute}` +
         `&end_minutely_15=${isoMinute}`;
 
-      // Jos cache on vanhentunut tai sitä ei ole. Lähetetään URL-pyyntö sääpalveluun, yritetään enintään 3 kertaa.
+      // Lähetetään URL-pyyntö sääpalveluun, yritetään enintään 3 kertaa.
       // Jos kaikki yritykset epäonnistuvat, weather jää null:ksi ja sääkentät tallennetaan null-arvoina.
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
@@ -274,6 +280,8 @@ app.http('processMopsiBinaryAndAddWeather', {
 });
 
 // --- Apufunktiot ---------------------------------------------------------------------------------------------------
+// Apufunktioita, jotka purkavat hex-payloadista mittaustiedot. Purkaminen pohjautuu projektissa kehitettyyn ja Markku Kaliman suunnittelemaan dataprotokolla8:aan, 
+// joka määrittelee, miten data on pakattu hexadesimaalimuotoon. Tarkempi dokumentaatio löytyy raportin liitteistä.
 
 // Muodostaa 8-tavuisen Uint8Arrayn hex-jonosta. Sama kuin C-koodin unsigned char data[8] = {0};
 function payloadBytes(payload: string): Uint8Array {
