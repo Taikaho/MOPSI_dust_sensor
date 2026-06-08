@@ -249,7 +249,7 @@ async function processMopsiBinaryAndAddWeather(req: HttpRequest, context: Invoca
       return { status: 400, body: "Yhtään mittausta ei voitu purkaa" };
     }
 
-    // Työnnetään kaikki mittaukset Azuren queue härveliin
+    // Työnnetään kaikki mittaukset Azuren queue säilöön.
     // .map(e => JSON.stringify(e)) muuttaa jokaisen objektin JSON muotoon.
     try {
       context.extraOutputs.set(outQueue, enrichedDataList.map(e => JSON.stringify(e)));
